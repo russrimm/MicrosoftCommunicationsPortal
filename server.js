@@ -1615,51 +1615,6 @@ function fetchReleasePlans(product, force, done) {
   }, done, { force, staleIfErrorMs: 60 * 60_000 });
 }
 
-// ── Empty-product cache ─────────────────────────────────────────────────────
-// Legacy: the retired Release Planner picker fanned out one /proxy call per
-// product, and /proxy remembered the IDs that returned 0 results. /proxy no
-// longer consults or updates this cache (roadmap results are cheap to refetch
-// and a stale "empty" must never hide new items); only the admin endpoint below
-// still reads and clears it.
-const EMPTY_PRODUCTS_FILE = path.join(__dirname, 'empty-products.json');
-const EMPTY_TTL_MS = 7 * 24 * 60 * 60 * 1000; // re-check at most weekly
-const emptyProducts = new Map(); // productId -> { ts: number, hits: number }
-let emptyProductsWriteTimer = null;
-
-function loadEmptyProducts() {
-  try {
-    const raw = fs.readFileSync(EMPTY_PRODUCTS_FILE, 'utf8');
-    const obj = JSON.parse(raw);
-    const now = Date.now();
-    for (const [id, entry] of Object.entries(obj || {})) {
-      if (entry && typeof entry.ts === 'number' && now - entry.ts < EMPTY_TTL_MS) {
-        emptyProducts.set(id, { ts: entry.ts, hits: entry.hits || 1 });
-      }
-    }
-    if (emptyProducts.size) {
-      console.log(`[proxy] loaded ${emptyProducts.size} legacy known-empty product IDs (no longer consulted by /proxy)`);
-    }
-  } catch (_e) { /* file missing or unreadable; start empty */ }
-}
-
-function saveEmptyProductsDebounced() {
-  if (emptyProductsWriteTimer) return;
-  emptyProductsWriteTimer = setTimeout(() => {
-    emptyProductsWriteTimer = null;
-    const obj = {};
-    for (const [id, entry] of emptyProducts) obj[id] = entry;
-    fs.writeFile(EMPTY_PRODUCTS_FILE, JSON.stringify(obj, null, 2), (err) => {
-      if (err) console.error('[proxy] failed to persist empty-products cache:', err.message);
-    });
-  }, 1000);
-}
-
-function clearEmpty(productId) {
-  if (emptyProducts.delete(productId)) saveEmptyProductsDebounced();
-}
-
-loadEmptyProducts();
-
 // ── Weekly Customer Briefing ────────────────────────────────────────────────
 // Release plan data for the briefing (AI at Work roadmap) is fetched server-side so each week's
 // first complete fetch can be persisted as a snapshot and diffed against the
@@ -1705,7 +1660,6 @@ function clipText(value, max) {
 const {
   AUTH_MODE_EASYAUTH,
   AUTH_MODE_REVERSE_PROXY,
-  timingSafeEqualStr,
   redactUpstreamError,
   resolveAuthMode,
   makeRequireAuth,
@@ -2172,8 +2126,7 @@ const server = http.createServer((req, res) => {
       return;
     }
     // POST — update selection (scoped to this session's cookie). The universal
-    // API auth guard already protects this route; ADMIN_TOKEN is intentionally
-    // reserved for loopback administrative mutations and is never exposed to UI.
+    // API auth guard already protects this route.
     if (req.method === 'POST') {
       readJsonBody(req, (bodyErr, data) => {
         if (bodyErr) return sendJson(req, res, bodyErr.statusCode || 400, { error: bodyErr.message });
@@ -2553,51 +2506,6 @@ const server = http.createServer((req, res) => {
         ...corsHeaders(req),
       });
     });
-    return;
-  }
-
-  // ── Empty-products admin endpoint (inspect / clear) ──────────────────────
-  // GET    /api/empty-products             → list current entries
-  // DELETE /api/empty-products             → clear entire cache
-  // DELETE /api/empty-products?id=<guid>   → clear a single ID
-  // Admin endpoint — loopback + optional bearer token only
-  if (parsed.pathname === '/api/empty-products') {
-    const remote = req.socket.remoteAddress;
-    if (remote !== '127.0.0.1' && remote !== '::1' && remote !== '::ffff:127.0.0.1') {
-      sendJson(req, res, 403, { error: 'Forbidden' });
-      return;
-    }
-    // When an ADMIN_TOKEN is configured, require it (constant-time) for BOTH the
-    // read (GET) and mutate (DELETE) operations.
-    if (process.env.ADMIN_TOKEN) {
-      const auth = req.headers['authorization'] || '';
-      if (!timingSafeEqualStr(auth, `Bearer ${process.env.ADMIN_TOKEN}`)) {
-        sendJson(req, res, 403, { error: 'Forbidden' });
-        return;
-      }
-    }
-    if (req.method === 'DELETE') {
-      // Mutations always require ADMIN_TOKEN. The loopback check above is only
-      // the first line of defense — remoteAddress can be unreliable behind a
-      // misconfigured proxy or container network.
-      if (!process.env.ADMIN_TOKEN) {
-        sendJson(req, res, 403, { error: 'Forbidden: set ADMIN_TOKEN to enable mutations on this endpoint' });
-        return;
-      }
-      const id = parsed.searchParams.get('id');
-      if (id) { clearEmpty(id); sendJson(req, res, 200, { ok: true, cleared: 1, id }); }
-      else {
-        const n = emptyProducts.size;
-        emptyProducts.clear();
-        saveEmptyProductsDebounced();
-        sendJson(req, res, 200, { ok: true, cleared: n });
-      }
-      return;
-    }
-    const entries = [];
-    for (const [id, entry] of emptyProducts) entries.push({ id, ts: entry.ts, hits: entry.hits });
-    entries.sort((a, b) => b.ts - a.ts);
-    sendJson(req, res, 200, { count: entries.length, ttlDays: EMPTY_TTL_MS / 86400000, entries });
     return;
   }
 
@@ -3083,7 +2991,6 @@ if (!IS_LOOPBACK) {
       ? 'can obtain Microsoft Graph tokens via the host managed identity'
       : 'holds a Microsoft Graph client_secret in memory/env',
     'calls billed LLM APIs (Azure OpenAI / OpenAI / GitHub Models)',
-    'exposes /api/empty-products reads without auth when ADMIN_TOKEN is unset',
   ];
   if (process.env.ALLOW_REMOTE_BIND !== 'true') {
     console.error('\n\x1b[31mFATAL: refusing to bind to non-loopback host "' + HOST + '".\x1b[0m');

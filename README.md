@@ -55,7 +55,7 @@ tenant-side incidents in one place.
 | Page | Route | Source file | Backend |
 |---|---|---|---|
 | Home | `/home` | `home.html` | — (dashboard/landing page) |
-| Power Platform Release Planner | `/powerplatform` | `powerplatform.html` | AI at Work roadmap via the Release Communications API (`/proxy`) |
+| Power Platform Release Plans | `/powerplatform` | `powerplatform.html` | AI at Work roadmap via the Release Communications API (`/proxy`) |
 | Microsoft 365 Roadmap | `/m365updates` | `m365updates.html` | M365 Roadmap RSS |
 | Azure Updates | `/azureupdates` | `azureupdates.html` | Azure Updates RSS |
 | Microsoft Fabric Roadmap | `/fabricroadmap` | `fabricroadmap.html` | `roadmap.fabric.microsoft.com` (proxied) |
@@ -77,7 +77,7 @@ under a minute. The remaining pages need extra setup, and each is optional:
 
 | Pages | What you need | Who should care |
 |-------|--------------|-----------------|
-| Home, Power Platform Release Planner, M365 Roadmap, Azure Updates, Fabric Roadmap, Guided Report | **Nothing** — works immediately | Everyone |
+| Home, Power Platform Release Plans, M365 Roadmap, Azure Updates, Fabric Roadmap, Guided Report | **Nothing** — works immediately | Everyone |
 | Message Center, Service Health | An **Entra app registration** that can read your tenant's Microsoft Graph data (see [Setup step 2](#setup)) | IT admins who want tenant-specific M365 announcements and incident reports |
 | Azure Service Health | The same Entra credentials **plus** an Azure role assignment (see [Setup step 3](#setup)) | Teams that also monitor Azure subscription-level health events |
 | Weekly Customer Briefing | **Nothing** for the release plan sections; the Entra app registration above for Message Center posts; optionally an AI provider for drafted intros | Architects and account teams who send customers a weekly update |
@@ -405,7 +405,7 @@ Status cards for every data source, so you can see at a glance which pages are l
 
 ### Roadmaps and release plans
 
-#### Power Platform Release Planner
+#### Power Platform Release Plans
 
 Browse AI at Work roadmap release plans for Power Platform and Dynamics 365 products by
 product, status, and date. The roadmap does not publish product area, release wave, or
@@ -413,7 +413,7 @@ feature type, so those filters appear only when data carries them.
 
 | Light | Dark |
 |---|---|
-| ![Power Platform Release Planner — light](screenshots/power-platform-light.png) | ![Power Platform Release Planner — dark](screenshots/power-platform-dark.png) |
+| ![Power Platform Release Plans — light](screenshots/power-platform-light.png) | ![Power Platform Release Plans — dark](screenshots/power-platform-dark.png) |
 
 #### Microsoft 365 Roadmap
 
@@ -450,6 +450,13 @@ click.
 | Light | Dark |
 |---|---|
 | ![Microsoft 365 Service Health — light](screenshots/service-health-light.png) | ![Microsoft 365 Service Health — dark](screenshots/service-health-dark.png) |
+
+Resolved incidents that have a published post-incident review also appear in a
+**Post-incident Reviews** panel, each with a link to the review document.
+
+| Light | Dark |
+|---|---|
+| ![Post-incident Reviews panel — light](screenshots/service-health-pir-light.png) | ![Post-incident Reviews panel — dark](screenshots/service-health-pir-dark.png) |
 
 #### Azure Service Health
 
@@ -776,10 +783,10 @@ configured data sources so you can confirm which pages are working.
 ## Features
 
 ### Content sources
-- **Power Platform Release Planner** — browse Power Platform and Dynamics 365 release plans
-  by product, status, and date, read from the AI at Work roadmap (the retired Release
-  Planner's replacement). The Regional Release Plans page was retired because no live
-  source publishes per-geography rollout data.
+- **Power Platform Release Plans** — browse Power Platform and Dynamics 365 release plans
+  by product, status, and date, read from the AI at Work roadmap. The former Regional
+  Release Plans page is retired: `/api/featuregeo` answers `410 Gone` and `/featuregeo`
+  shows a retirement notice, because no live source publishes per-geography rollout data.
 - **Microsoft 365 Roadmap** — current and upcoming M365 features from the official RSS feed,
   filterable by status, product, and General Availability (GA) month.
 - **Azure Updates** — Azure product announcements from the official RSS feed,
@@ -797,7 +804,11 @@ configured data sources so you can confirm which pages are working.
   `https://www.mspulse360.app/message/MC1484591`). Set
   `REWRITE_MESSAGE_CENTER_LINKS=false` to keep those links on the Microsoft 365
   admin center instead.
-- **Service Health** — current service incidents and advisories for your tenant.
+- **Service Health** — current service incidents and advisories for your tenant. Resolved
+  incidents with a published post-incident review (status `postIncidentReviewPublished`)
+  show a **Post-incident Reviews** panel and a per-incident link that downloads the review
+  document (Word or PDF) through `/api/servicehealth/incident-report`, which returns `404`
+  when no review exists.
 - **Azure Service Health** — Azure-level service health events, resource availability, and emerging issues for selected subscriptions.
 
 ### Weekly Customer Briefing
@@ -964,7 +975,6 @@ proper cryptographic-style header validator: spoofed values like
 |---------|-------------|-----------------|
 | **Entra ID Easy Auth** | Set the optional `authClientId` Bicep parameter to require organizational sign-in before any request reaches the App Service. Without it, public feeds remain available while tenant and AI API routes fail closed in the application. See [Quick Deploy](#quick-deploy). | Unauthorized access to tenant-sensitive Graph data, Azure Resource Health endpoints, and billed LLM API calls. |
 | **Managed identity support** | Preferred for Azure deployments (`USE_MANAGED_IDENTITY=true`). Azure issues and rotates tokens automatically — no client secret stored anywhere. See [Setup → Option A](#setup). | Credential leakage, secret sprawl, and manual rotation failures. |
-| **Admin endpoint auth** | The `/api/empty-products` endpoint is restricted to loopback addresses (`127.0.0.1`, `::1`). When `ADMIN_TOKEN` is set, a bearer token is additionally required for both reads and mutations, compared using `crypto.timingSafeEqual`. | Unauthorized cache manipulation and timing side-channel attacks on token comparison. |
 | **Graph token isolation** | OAuth bearer tokens for Microsoft Graph are **never** sent to any host other than `graph.microsoft.com`. If an `@odata.nextLink` points at a different host, the request is rejected. | Token exfiltration via open-redirect or DNS rebinding on upstream APIs. |
 
 #### Cross-site scripting (XSS) prevention
@@ -1133,8 +1143,6 @@ The Node server exposes the following local endpoints (all return JSON):
 | `GET /api/impact-digest?source=azure\|m365\|messagecenter\|servicehealth\|fabricroadmap&limit=5&windowDays=14` | Top N most impactful items for a source | AI provider | 10/min |
 | `GET /api/briefing/release-plan[?week=YYYY-MM-DD][&refresh=1]` | Normalized AI at Work roadmap items for the weekly briefing's Power Platform and Copilot Studio products (`unavailable: true` in the payload when the roadmap cannot be reached), plus the diff against the newest snapshot older than `week` (a Monday, default the current briefing week). Saves the current week's snapshot on its first complete fetch | `/api/*` auth | 30/min |
 | `POST /api/briefing/draft` | Body `{weekOf, items[]}` (max 40) → AI-drafted `{intro, highlights[]}` for the weekly briefing; 503 `AI_NOT_CONFIGURED` without a provider | AI provider | 5/min |
-| `GET /api/empty-products` | List product IDs in the legacy known-empty cache (no longer written by `/proxy`) | Loopback + `ADMIN_TOKEN` | — |
-| `DELETE /api/empty-products` | Clear the entire known-empty cache | Loopback + `ADMIN_TOKEN` | — |
 | `GET /static/<file>` | Shared client JS (`util.js`, `nav.js`, `feed-kit.js`, `product-icons.js`, `outlook-export.js`, `ai-insights.js`, `export-formats.js`, `subscription-picker.js`, `briefing-model.js`, `briefing-email.js`) and CSS (`common.css`, page-specific stylesheets) | None | — |
 | `GET /public/<file>` | Microsoft product / service SVG icons | None | — |
 
@@ -1146,8 +1154,6 @@ Rate limits are per-IP fixed-window counters; set `TRUST_PROXY=true` only behind
 trusted reverse proxy. The server prefers App Service's `X-Azure-ClientIP`, then the
 last `X-Forwarded-For` hop appended by the proxy.
 AI provider responses are cached in-memory (summarize: 10 min, digest: 15 min, hashed by input).
-The legacy known-empty product cache file [`empty-products.json`](empty-products.json) is only
-read and cleared by the admin endpoint; `/proxy` no longer consults it.
 Versioned `/static/` URLs use a 24-hour browser cache; unversioned development
 URLs continue to revalidate with ETags. Static `/public/` icons are
 cached in memory, sent with a 24-hour `Cache-Control` and an ETag, and SVGs over
@@ -1165,7 +1171,7 @@ shutdown deadline.
 
 ```
 home.html                        Home / dashboard landing page
-powerplatform.html               Power Platform Release Planner UI
+powerplatform.html               Power Platform Release Plans UI
 featuregeo.html                  Retirement notice for the former Regional Release Plans page
 m365updates.html                 M365 Roadmap UI
 azureupdates.html                Azure Updates UI
@@ -1192,7 +1198,6 @@ static/
   briefing-email.js              Weekly briefing Outlook-safe email renderer (inline styles, tables) + plain-text version
   weeklybriefing.css             Weekly briefing page styles (control rail, live preview)
 public/                          Microsoft product / service SVG icons served at /public/<file>.svg
-empty-products.json              Legacy cache of known-empty Release Planner product IDs (no longer consulted by `/proxy`; only the admin endpoint reads it)
 data/briefing-snapshots/         Weekly roadmap snapshots for the briefing's "What changed" diff (git-ignored; see BRIEFING_SNAPSHOT_DIR)
 package.json                     Dependencies (dotenv only)
 .env.example                     Template for Graph auth, AI providers, and server/security options

@@ -39,11 +39,6 @@
       "allowedRoles": ["authenticated"]
     },
     {
-      "route": "/api/empty-products",
-      "methods": ["DELETE"],
-      "allowedRoles": ["authenticated"]
-    },
-    {
       "route": "/",
       "redirect": "/home",
       "statusCode": 302

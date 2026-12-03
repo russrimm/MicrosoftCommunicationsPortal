@@ -21,9 +21,7 @@ dist/
 build/
 *.log
 
-# Runtime caches
-empty-products.json
-# Weekly briefing Release Planner snapshots (BRIEFING_SNAPSHOT_DIR default)
+# Weekly briefing release plan snapshots (BRIEFING_SNAPSHOT_DIR default)
 data/
 
 # Sample/debug data

@@ -1496,22 +1496,6 @@ test('readiness is distinct from liveness and shutdown drains cleanly', async ()
   });
 });
 
-test('subscription picker remains usable when an admin token protects admin-only mutations', async () => {
-  await withServer({
-    AUTH_MODE: 'none-loopback-only',
-    ADMIN_TOKEN: 'admin-only-secret',
-  }, async (baseUrl) => {
-    const response = await fetch(`${baseUrl}/api/subscriptions/selected`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ selected: [] }),
-    });
-    assert.equal(response.status, 200);
-    const body = await response.json();
-    assert.deepEqual(body.selected, []);
-  });
-});
-
 test('server rejects spoofed Easy Auth principals when App Service auth is disabled', async () => {
   await withServer({
     AUTH_MODE: 'easyauth',
