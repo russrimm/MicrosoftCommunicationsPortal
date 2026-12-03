@@ -56,8 +56,8 @@ const AUTH_EXEMPT_API_ROUTES = new Set([
   '/api/m365updates',    // public RSS proxy
   '/api/azureupdates',   // public RSS proxy
   '/api/fabricroadmap',  // public feed proxy
-  '/api/featuregeo',     // public release-plans feed
-  '/api/proxy',          // public Release Planner proxy (alias of /proxy)
+  '/api/featuregeo',     // retired; public 410 Gone response
+  '/api/proxy',          // public release-plans proxy (alias of /proxy), backed by the AI at Work roadmap
   '/api/empty-products', // static data (GET only; DELETE still requires ADMIN_TOKEN)
 ]);
 

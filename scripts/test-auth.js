@@ -1074,7 +1074,7 @@ test('requireAuth (swa) leaves the public feed routes reachable', () => {
 
 // ── Static Web Apps build ───────────────────────────────────────────────────
 
-test('the Release Planner proxy answers on the /api path Static Web Apps forwards', () => {
+test('the release plans proxy answers on the /api path Static Web Apps forwards', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   assert.match(source, /pathname === '\/proxy' \|\| parsed\.pathname === '\/api\/proxy'/);
   for (const page of ['powerplatform.html', 'guidedreport.html']) {
@@ -1220,7 +1220,7 @@ test('refreshable surfaces prevent stale responses', () => {
   assert.match(messageCenter, /if \(messageCenterRequest\) messageCenterRequest\.abort\(\)/);
   assert.match(messageCenter, /fetch\('\/api\/messagecenter', \{ signal: request\.signal \}\)/);
 
-  for (const page of ['azureupdates.html', 'fabricroadmap.html', 'featuregeo.html', 'm365updates.html']) {
+  for (const page of ['azureupdates.html', 'fabricroadmap.html', 'm365updates.html']) {
     const html = fs.readFileSync(path.join(__dirname, '..', page), 'utf8');
     assert.match(html, /refreshBtn\.disabled = true/, `${page} must prevent overlapping refreshes`);
     assert.match(html, /refreshBtn\.disabled = false/, `${page} must restore its refresh control`);

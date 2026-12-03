@@ -346,11 +346,14 @@ function defaultSnapshotDir(env, baseDir) {
 
 module.exports = {
   BRIEFING_PRODUCTS,
+  ROADMAP_API_PATH,
+  ROADMAP_ITEM_URL,
   createSnapshotStore,
   compactForSnapshot,
   currentBriefingWeek,
   defaultSnapshotDir,
   diffSnapshots,
+  docsUrl,
   firstSentence,
   htmlToText,
   normalizeFeature,

@@ -11,7 +11,6 @@ const OUT  = path.join(__dirname, '..', 'screenshots');
 const PAGES = [
   { slug: 'home',                 url: '/home' },
   { slug: 'power-platform',       url: '/powerplatform' },
-  { slug: 'feature-geography',    url: '/featuregeo' },
   { slug: 'm365-roadmap',         url: '/m365updates' },
   { slug: 'azure-updates',        url: '/azureupdates' },
   { slug: 'message-center',       url: '/messagecenter' },

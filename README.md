@@ -55,8 +55,7 @@ tenant-side incidents in one place.
 | Page | Route | Source file | Backend |
 |---|---|---|---|
 | Home | `/home` | `home.html` | — (dashboard/landing page) |
-| Power Platform Release Planner | `/powerplatform` | `powerplatform.html` | `releaseplans.microsoft.com` (proxied) |
-| Regional Release Plans | `/featuregeo` | `featuregeo.html` | `releaseplans.microsoft.com` (scraped + normalised) |
+| Power Platform Release Planner | `/powerplatform` | `powerplatform.html` | AI at Work roadmap via the Release Communications API (`/proxy`) |
 | Microsoft 365 Roadmap | `/m365updates` | `m365updates.html` | M365 Roadmap RSS |
 | Azure Updates | `/azureupdates` | `azureupdates.html` | Azure Updates RSS |
 | Microsoft Fabric Roadmap | `/fabricroadmap` | `fabricroadmap.html` | `roadmap.fabric.microsoft.com` (proxied) |
@@ -64,7 +63,7 @@ tenant-side incidents in one place.
 | Microsoft 365 Service Health | `/servicehealth` | `servicehealth.html` | Microsoft Graph |
 | Azure Service Health | `/azureservicehealth` | `azureservicehealth.html` | Azure Management API (ARM) |
 | Guided Report | `/guidedreport` | `guidedreport.html` | — (multi-source report wizard) |
-| Weekly Customer Briefing | `/weeklybriefing` | `weeklybriefing.html` | Microsoft Graph + `releaseplans.microsoft.com` (snapshotted weekly) |
+| Weekly Customer Briefing | `/weeklybriefing` | `weeklybriefing.html` | Microsoft Graph + AI at Work roadmap (snapshotted weekly) |
 
 Every page supports light and dark themes. Pass `?clawpilotTheme=light` or
 `?clawpilotTheme=dark` on the URL, or click the theme toggle in the header.
@@ -408,19 +407,13 @@ Status cards for every data source, so you can see at a glance which pages are l
 
 #### Power Platform Release Planner
 
-Browse release features by product, wave, and date.
+Browse AI at Work roadmap release plans for Power Platform and Dynamics 365 products by
+product, status, and date. The roadmap does not publish product area, release wave, or
+feature type, so those filters appear only when data carries them.
 
 | Light | Dark |
 |---|---|
 | ![Power Platform Release Planner — light](screenshots/power-platform-light.png) | ![Power Platform Release Planner — dark](screenshots/power-platform-dark.png) |
-
-#### Regional Release Plans
-
-See which features reach which geographies, on a map and in a rollout table.
-
-| Light | Dark |
-|---|---|
-| ![Regional Release Plans — light](screenshots/feature-geography-light.png) | ![Regional Release Plans — dark](screenshots/feature-geography-dark.png) |
 
 #### Microsoft 365 Roadmap
 
@@ -783,7 +776,10 @@ configured data sources so you can confirm which pages are working.
 ## Features
 
 ### Content sources
-- **Power Platform Release Planner** — browse release features by product, wave, and date.
+- **Power Platform Release Planner** — browse Power Platform and Dynamics 365 release plans
+  by product, status, and date, read from the AI at Work roadmap (the retired Release
+  Planner's replacement). The Regional Release Plans page was retired because no live
+  source publishes per-geography rollout data.
 - **Microsoft 365 Roadmap** — current and upcoming M365 features from the official RSS feed,
   filterable by status, product, and General Availability (GA) month.
 - **Azure Updates** — Azure product announcements from the official RSS feed,
@@ -896,7 +892,7 @@ briefing shows a "Release plan source unavailable" note and leaves the plans out
 - **Visible data freshness** — public roadmap pages show the upstream source,
   fetch time, and whether results are fresh, cached, partial, stale, or
   unavailable. If a transient refresh fails, the server can serve bounded stale
-  public data (24 hours for RSS/Fabric, 7 days for geography data) with an
+  public data (24 hours for RSS/Fabric) with an
   explicit warning instead of replacing useful results with an empty screen.
 - **Resilient tenant feeds** — idempotent Microsoft Graph reads retry transient
   network, HTTP 429, and HTTP 5xx failures with bounded exponential backoff. If
@@ -1114,11 +1110,11 @@ The Node server exposes the following local endpoints (all return JSON):
 | `GET /healthz` or `/health` | Health check / liveness probe | None | — |
 | `GET /readyz` | Readiness probe; returns HTTP 503 while the process is shutting down | None | — |
 | `GET /api/auth-check` | Reports auth configuration status for Graph, ARM, and AI | None | — |
-| `GET /proxy?productId=...&langCode=...` | Power Platform Release Planner proxy (follows 301/302/307/308 redirects; auto-skips IDs cached as known-empty). Also reachable as `GET /api/proxy?...`, which is the path the pages call so Azure Static Web Apps can forward it to the linked backend. | None | 600/min |
+| `GET /proxy?productId=<GUID>` | Release plans for one Power Platform or Dynamics 365 product, read from the AI at Work roadmap via the Release Communications API (10 min server cache) and returned in the legacy Release Planner record layout (`{results[], source}`). `productId` is a legacy Release Planner GUID; only GUIDs in the server allow-list (`releaseplans.js`) reach the upstream, any other GUID returns an empty list, and clients never choose the upstream host or query. Also reachable as `GET /api/proxy?...`, which is the path the pages call so Azure Static Web Apps can forward it to the linked backend. | None | 600/min |
 | `GET /api/m365updates[?refresh=1]` | Microsoft 365 Roadmap RSS, parsed to JSON; optional forced refresh | None | 60/min |
 | `GET /api/azureupdates[?refresh=1]` | Azure Updates RSS, parsed to JSON and enriched with each item's `gaDate` (`YYYY-MM`) from the Azure Updates API; optional forced refresh | None | 60/min |
 | `GET /api/fabricroadmap[?refresh=1]` | Microsoft Fabric Roadmap JSON (14 product areas); optional forced refresh | None | 60/min |
-| `GET /api/featuregeo[?refresh=1]` | Regional release plans (feature availability by geography), normalised from the public release plans site (30 min server cache) | None | 60/min |
+| `GET /api/featuregeo` | Retired: always `410 Gone`. Regional release plans needed per-geography rollout data that only the retired Release Planner published; no live source has it, so nothing is served or estimated. `/featuregeo` shows a retirement notice | None | — |
 | `GET /api/messagecenter` | Microsoft 365 Message Center via Microsoft Graph | `.env` | 60/min |
 | `GET /api/servicehealth` | Microsoft 365 Service Health via Microsoft Graph | `.env` | 60/min |
 | `GET /api/subscriptions` | List Azure subscriptions (for subscription picker) | `.env` | 30/min |
@@ -1136,7 +1132,7 @@ The Node server exposes the following local endpoints (all return JSON):
 | `GET /api/impact-digest?source=azure\|m365\|messagecenter\|servicehealth\|fabricroadmap&limit=5&windowDays=14` | Top N most impactful items for a source | AI provider | 10/min |
 | `GET /api/briefing/release-plan[?week=YYYY-MM-DD][&refresh=1]` | Normalized AI at Work roadmap items for the weekly briefing's Power Platform and Copilot Studio products (`unavailable: true` in the payload when the roadmap cannot be reached), plus the diff against the newest snapshot older than `week` (a Monday, default the current briefing week). Saves the current week's snapshot on its first complete fetch | `/api/*` auth | 30/min |
 | `POST /api/briefing/draft` | Body `{weekOf, items[]}` (max 40) → AI-drafted `{intro, highlights[]}` for the weekly briefing; 503 `AI_NOT_CONFIGURED` without a provider | AI provider | 5/min |
-| `GET /api/empty-products` | List product IDs cached as known-empty by the `/proxy` route | Loopback + `ADMIN_TOKEN` | — |
+| `GET /api/empty-products` | List product IDs in the legacy known-empty cache (no longer written by `/proxy`) | Loopback + `ADMIN_TOKEN` | — |
 | `DELETE /api/empty-products` | Clear the entire known-empty cache | Loopback + `ADMIN_TOKEN` | — |
 | `GET /static/<file>` | Shared client JS (`util.js`, `nav.js`, `feed-kit.js`, `product-icons.js`, `outlook-export.js`, `ai-insights.js`, `export-formats.js`, `subscription-picker.js`, `briefing-model.js`, `briefing-email.js`) and CSS (`common.css`, page-specific stylesheets) | None | — |
 | `GET /public/<file>` | Microsoft product / service SVG icons | None | — |
@@ -1149,8 +1145,8 @@ Rate limits are per-IP fixed-window counters; set `TRUST_PROXY=true` only behind
 trusted reverse proxy. The server prefers App Service's `X-Azure-ClientIP`, then the
 last `X-Forwarded-For` hop appended by the proxy.
 AI provider responses are cached in-memory (summarize: 10 min, digest: 15 min, hashed by input).
-The known-empty product cache is persisted to [`empty-products.json`](empty-products.json) so
-restarts don't lose the auto-skip list.
+The legacy known-empty product cache file [`empty-products.json`](empty-products.json) is only
+read and cleared by the admin endpoint; `/proxy` no longer consults it.
 Versioned `/static/` URLs use a 24-hour browser cache; unversioned development
 URLs continue to revalidate with ETags. Static `/public/` icons are
 cached in memory, sent with a 24-hour `Cache-Control` and an ETag, and SVGs over
@@ -1169,7 +1165,7 @@ shutdown deadline.
 ```
 home.html                        Home / dashboard landing page
 powerplatform.html               Power Platform Release Planner UI
-featuregeo.html                  Regional Release Plans (world map + rollout table by geography)
+featuregeo.html                  Retirement notice for the former Regional Release Plans page
 m365updates.html                 M365 Roadmap UI
 azureupdates.html                Azure Updates UI
 fabricroadmap.html               Microsoft Fabric Roadmap UI
@@ -1179,6 +1175,7 @@ azureservicehealth.html          Azure Service Health UI
 guidedreport.html                Guided Report wizard (multi-source report builder)
 weeklybriefing.html              Weekly Customer Briefing (Outlook-ready Monday email builder)
 briefing.js                      Weekly briefing server helpers: roadmap normalization, weekly snapshots, diffs
+releaseplans.js                  /proxy release plans: legacy Release Planner GUID allow-list -> AI at Work roadmap products and record layout
 server.js                        Node HTTP server, static file host, API proxy, AI endpoints
 static/
   util.js                        Shared client-side utilities (escapeHtml, sanitizeHtml, safeUrl, theme toggle, event delegation)
@@ -1193,15 +1190,12 @@ static/
   briefing-model.js              Weekly briefing model: Message Center parsing, prioritization, key dates, fallback draft
   briefing-email.js              Weekly briefing Outlook-safe email renderer (inline styles, tables) + plain-text version
   weeklybriefing.css             Weekly briefing page styles (control rail, live preview)
-  featuregeo.css                 Regional Release Plans page styles (map, filter rail, rollout table)
-  worldmap.js                    Generated world outline (Natural Earth 110m) used by the Regional Release Plans map
 public/                          Microsoft product / service SVG icons served at /public/<file>.svg
-empty-products.json              Persisted cache of known-empty Release Planner product IDs (auto-skip list)
+empty-products.json              Legacy cache of known-empty Release Planner product IDs (no longer consulted by `/proxy`; only the admin endpoint reads it)
 data/briefing-snapshots/         Weekly roadmap snapshots for the briefing's "What changed" diff (git-ignored; see BRIEFING_SNAPSHOT_DIR)
 package.json                     Dependencies (dotenv only)
 .env.example                     Template for Graph auth, AI providers, and server/security options
 scripts/capture-screenshots.js   Playwright script that regenerates the README screenshot gallery
-scripts/build-worldmap.js        Regenerates static/worldmap.js from Natural Earth 110m TopoJSON
 scripts/build-swa.js             Builds dist/ for Azure Static Web Apps (stages pages + assets, computes CSP script hashes)
 staticwebapp.config.json         Azure Static Web Apps routes, auth, security headers (source template — placeholders filled by build-swa.js)
 dist/                            Generated Static Web Apps payload (git-ignored; created by npm run build:swa)
