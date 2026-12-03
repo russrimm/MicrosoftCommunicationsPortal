@@ -9,7 +9,6 @@ at 1440×900 @ 2× DPR.
 |---|---|
 | `home-light.png` / `home-dark.png` | `/home` — Home / Dashboard |
 | `power-platform-light.png` / `power-platform-dark.png` | `/powerplatform` — Power Platform Release Planner |
-| `feature-geography-light.png` / `feature-geography-dark.png` | `/featuregeo` — Regional Release Plans |
 | `m365-roadmap-light.png` / `m365-roadmap-dark.png` | `/m365updates` — Microsoft 365 Roadmap |
 | `azure-updates-light.png` / `azure-updates-dark.png` | `/azureupdates` — Azure Updates |
 | `message-center-light.png` / `message-center-dark.png` | `/messagecenter` — Microsoft 365 Message Center |
