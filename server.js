@@ -1797,23 +1797,24 @@ function clearEmpty(productId) {
 loadEmptyProducts();
 
 // ── Weekly Customer Briefing ────────────────────────────────────────────────
-// Release Planner data for the briefing is fetched server-side so each week's
+// Release plan data for the briefing (AI at Work roadmap) is fetched server-side so each week's
 // first complete fetch can be persisted as a snapshot and diffed against the
 // previous week ("what changed this week").
 const briefing = require('./briefing.js');
 const BRIEFING_SNAPSHOT_DIR = briefing.defaultSnapshotDir(process.env, __dirname);
 const briefingSnapshots = briefing.createSnapshotStore({ dir: BRIEFING_SNAPSHOT_DIR, retainWeeks: 12 });
 
-function fetchBriefingProduct(productId, force, done) {
-  cachedFetch(`briefing:rp:${productId}`, 10 * 60_000, (cb) => {
-    const p = `${API_PATH}?langCode=en-US&productId=${encodeURIComponent(productId)}`;
-    requestReleasePlans(p, MAX_REDIRECTS, (err, upstream) => {
+// Weekly briefing release plans come from the AI at Work roadmap (the retired
+// Release Planner's replacement), fetched once for all tracked products.
+function fetchBriefingRoadmap(force, done) {
+  cachedFetch('briefing:roadmap', 10 * 60_000, (cb) => {
+    httpsGetFollow(M365_UPDATES_HOST, briefing.roadmapQueryPath(), MAX_REDIRECTS, (err, upstream) => {
       if (err) return cb(err);
+      if (upstream.status >= 400) return cb(new Error(`AI at Work roadmap returned status ${upstream.status}`));
       let parsedBody = null;
       try { parsedBody = JSON.parse(upstream.body); } catch { /* not JSON */ }
-      if (parsedBody && Array.isArray(parsedBody.results)) return cb(null, parsedBody.results);
-      if (/["']results["']\s*:\s*\[\s*\]/.test(upstream.body)) return cb(null, []);
-      cb(new Error(`Release Planner returned non-JSON (status ${upstream.status})`));
+      if (parsedBody && Array.isArray(parsedBody.value)) return cb(null, parsedBody.value);
+      cb(new Error(`AI at Work roadmap returned non-JSON (status ${upstream.status})`));
     });
   }, done, { force, staleIfErrorMs: 6 * 60 * 60_000 });
 }
@@ -2091,7 +2092,7 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  // ── Weekly briefing: Release Planner features + week-over-week diff ──────
+  // ── Weekly briefing: AI at Work roadmap plans + week-over-week diff ──────
   // GET /api/briefing/release-plan[?week=YYYY-MM-DD][&refresh=1]
   // `week` is the briefing Monday. Only the current briefing week saves a
   // snapshot; any week diffs against the newest snapshot older than it.
@@ -2106,39 +2107,26 @@ const server = http.createServer((req, res) => {
     if (!week) {
       return sendJson(req, res, 400, { error: 'week must be a Monday (YYYY-MM-DD) no later than the current briefing week' });
     }
-    const products = briefing.BRIEFING_PRODUCTS;
-    const statuses = new Array(products.length);
-    const features = [];
-    let latestMeta = null;
-    let pending = products.length;
-    products.forEach((product, i) => {
-      fetchBriefingProduct(product.id, refresh, (err, results, cacheMeta) => {
-        const normalized = err ? [] : briefing.normalizeFeatures(results);
-        if (err) console.error(`[briefing] ${product.name}:`, err.message);
-        features.push(...normalized);
-        statuses[i] = {
-          id: product.id,
-          name: product.name,
-          area: product.area,
-          ok: !err,
-          count: normalized.length,
-          error: err ? 'Unavailable' : null,
-        };
-        if (cacheMeta && (!latestMeta || cacheMeta.status === 'stale')) latestMeta = cacheMeta;
-        if (--pending === 0) finishBriefing();
-      });
+    fetchBriefingRoadmap(refresh, (err, results, cacheMeta) => {
+      if (err) console.error('[briefing] AI at Work roadmap:', err.message);
+      const features = err ? [] : briefing.normalizeFeatures(results);
+      const statuses = briefing.productStatuses(features, !!err);
+      finishBriefing(features, statuses, cacheMeta, !!err);
     });
 
-    function finishBriefing() {
+    function finishBriefing(features, statuses, cacheMeta, unavailable) {
       const okIds = statuses.filter(s => s.ok).map(s => s.id);
       const failed = statuses.filter(s => !s.ok).length;
-      const meta = feedMetadata('Microsoft Release Plans', latestMeta,
-        failed ? `${failed} of ${statuses.length} Release Planner products could not be loaded.` : null);
+      const meta = feedMetadata('AI at Work roadmap', cacheMeta,
+        unavailable ? 'The AI at Work roadmap could not be reached, so release plans are unavailable.' : null);
       const respond = (diff, baselineWeek, snapshotStatus) => {
-        sendJson(req, res, okIds.length ? 200 : 502, {
+        // A source outage is reported in the payload (HTTP 200) so the page can
+        // show a "source unavailable" note instead of a hard error.
+        sendJson(req, res, 200, {
           week,
           features,
           products: statuses,
+          unavailable,
           diff,
           baselineWeek,
           snapshot: snapshotStatus,
@@ -2151,7 +2139,10 @@ const server = http.createServer((req, res) => {
         let diff = null;
         if (baseline) {
           const baselineIds = new Set(baseline.productIds || []);
-          diff = briefing.diffSnapshots(baseline, features, okIds.filter(id => baselineIds.has(id)));
+          const comparable = okIds.filter(id => baselineIds.has(id));
+          // A baseline saved from the retired Release Planner shares no products
+          // with the roadmap, so there is nothing valid to compare.
+          if (comparable.length) diff = briefing.diffSnapshots(baseline, features, comparable);
         }
         const baselineWeek = baseline ? baseline.week : null;
         // Only a complete fetch for the current briefing week may become a
@@ -2175,7 +2166,7 @@ const server = http.createServer((req, res) => {
             console.error('[briefing] snapshot save failed:', saveErr.message);
             return respond(diff, baselineWeek, 'unavailable');
           }
-          if (result.created) console.log(`[briefing] saved Release Planner snapshot for week of ${week}`);
+          if (result.created) console.log(`[briefing] saved roadmap snapshot for week of ${week}`);
           respond(diff, baselineWeek, readErr ? 'unavailable' : (result.created ? 'created' : 'existing'));
         });
       });

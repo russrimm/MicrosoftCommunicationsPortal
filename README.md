@@ -832,8 +832,8 @@ plain-text alternative). The email is ordered for readers, not by source:
    above.
 7. **🔄 What changed in the release plans** — new, now scheduled, slipped, pulled in,
    and removed features since last week.
-8. **🗺️ Coming soon** — Release Planner features reaching preview or GA in the chosen
-   months, with a one-sentence benefit from the plan's business value.
+8. **🗺️ Coming soon** — AI at Work roadmap items reaching preview or GA in the chosen
+   months, with a one-sentence summary from the roadmap item.
 9. **📚 Resources** and a **signature card** with "Book time" and feedback buttons.
 
 | Light | Dark |
@@ -846,14 +846,17 @@ filtering, section order and visibility, per-item inclusion, and which posts app
 under "Action required".
 Settings, the signature, resources, and each week's draft are saved in the browser.
 
-"What changed" relies on server-side snapshots: the first complete Release Planner
+"What changed" relies on server-side snapshots: the first complete roadmap
 fetch for each briefing week is saved as one JSON file in `BRIEFING_SNAPSHOT_DIR` and
 never overwritten, and the newest 12 are kept. A briefing week runs from the Saturday
 before its Monday through Friday (UTC), so weekend prep and the Monday send share one
 snapshot and one baseline. The first week only captures a baseline. Partial fetches are
 never saved, and products that fail to load are left out of the comparison so they
-don't show up as removed. Copilot Studio no longer publishes a Release Planner product,
-so Copilot Studio content comes from Message Center.
+don't show up as removed. The Release Planner (`releaseplans.microsoft.com`) was retired;
+the briefing now reads the [AI at Work roadmap](https://www.microsoft.com/microsoft-365/roadmap)
+through the Release Communications API (Power Apps, Power Automate, Dataverse, Power Platform
+governance and administration, Power Pages, and Copilot Studio). If that source is unreachable the
+briefing shows a "Release plan source unavailable" note and leaves the plans out.
 
 ### Across every page
 - **Product / service logos on every card** — each card's product badge auto-resolves
@@ -1131,7 +1134,7 @@ The Node server exposes the following local endpoints (all return JSON):
 | `GET /api/ai-status` | Reports whether AI is configured and which provider is active | None | — |
 | `POST /api/summarize` | Body `{source, items[]}` → per-item AI summaries | AI provider | 5/min |
 | `GET /api/impact-digest?source=azure\|m365\|messagecenter\|servicehealth\|fabricroadmap&limit=5&windowDays=14` | Top N most impactful items for a source | AI provider | 10/min |
-| `GET /api/briefing/release-plan[?week=YYYY-MM-DD][&refresh=1]` | Normalized Release Planner features for the weekly briefing's Power Platform products, plus the diff against the newest snapshot older than `week` (a Monday, default the current briefing week). Saves the current week's snapshot on its first complete fetch | `/api/*` auth | 30/min |
+| `GET /api/briefing/release-plan[?week=YYYY-MM-DD][&refresh=1]` | Normalized AI at Work roadmap items for the weekly briefing's Power Platform and Copilot Studio products (`unavailable: true` in the payload when the roadmap cannot be reached), plus the diff against the newest snapshot older than `week` (a Monday, default the current briefing week). Saves the current week's snapshot on its first complete fetch | `/api/*` auth | 30/min |
 | `POST /api/briefing/draft` | Body `{weekOf, items[]}` (max 40) → AI-drafted `{intro, highlights[]}` for the weekly briefing; 503 `AI_NOT_CONFIGURED` without a provider | AI provider | 5/min |
 | `GET /api/empty-products` | List product IDs cached as known-empty by the `/proxy` route | Loopback + `ADMIN_TOKEN` | — |
 | `DELETE /api/empty-products` | Clear the entire known-empty cache | Loopback + `ADMIN_TOKEN` | — |
@@ -1175,7 +1178,7 @@ servicehealth.html               M365 Service Health UI
 azureservicehealth.html          Azure Service Health UI
 guidedreport.html                Guided Report wizard (multi-source report builder)
 weeklybriefing.html              Weekly Customer Briefing (Outlook-ready Monday email builder)
-briefing.js                      Weekly briefing server helpers: Release Planner normalization, weekly snapshots, diffs
+briefing.js                      Weekly briefing server helpers: roadmap normalization, weekly snapshots, diffs
 server.js                        Node HTTP server, static file host, API proxy, AI endpoints
 static/
   util.js                        Shared client-side utilities (escapeHtml, sanitizeHtml, safeUrl, theme toggle, event delegation)
@@ -1194,7 +1197,7 @@ static/
   worldmap.js                    Generated world outline (Natural Earth 110m) used by the Regional Release Plans map
 public/                          Microsoft product / service SVG icons served at /public/<file>.svg
 empty-products.json              Persisted cache of known-empty Release Planner product IDs (auto-skip list)
-data/briefing-snapshots/         Weekly Release Planner snapshots for the briefing's "What changed" diff (git-ignored; see BRIEFING_SNAPSHOT_DIR)
+data/briefing-snapshots/         Weekly roadmap snapshots for the briefing's "What changed" diff (git-ignored; see BRIEFING_SNAPSHOT_DIR)
 package.json                     Dependencies (dotenv only)
 .env.example                     Template for Graph auth, AI providers, and server/security options
 scripts/capture-screenshots.js   Playwright script that regenerates the README screenshot gallery
