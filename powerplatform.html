@@ -206,7 +206,6 @@
       { id: 'e92f17ac-715d-e911-a968-000d3a4e32b5', name: 'Power Automate',                                   category: 'Power Platform' },
       { id: 'a0e02858-50a4-ea11-a812-000d3a8faea9', name: 'Microsoft Dataverse',                              category: 'Power Platform' },
       { id: 'dbedfa94-1517-ea11-a811-000d3a8f010c', name: 'Power Platform governance and administration',     category: 'Power Platform' },
-      { id: 'f3f92645-5223-ea11-a810-000d3a8f0f1e', name: 'Power Platform pro development',                   category: 'Power Platform' },
       { id: '1197f7de-0a44-ec11-8c62-00224829b77f', name: 'Power Pages',                                      category: 'Power Platform' },
 
       // ── Dynamics 365 ───────────────────────────────────────────
@@ -223,9 +222,7 @@
       { id: '1480bbd4-7256-ee11-be6f-000d3a574715', name: 'Dynamics 365 Customer Insights - Data',            category: 'Dynamics 365' },
       { id: '940fa520-7756-ee11-be6f-000d3a574715', name: 'Dynamics 365 Customer Insights - Journeys',        category: 'Dynamics 365' },
       { id: 'e30c6971-52c8-e911-a968-000d3a4f3883', name: 'Finance and Operations cross-app capabilities',    category: 'Dynamics 365' },
-      { id: '3938c1dd-9c6d-f011-bec2-7c1e521724c0', name: 'Microsoft Sustainability Manager',                 category: 'Dynamics 365' },
     ];
-    const KNOWN_IDS = PRODUCTS.map(p => p.id);
 
     const EXCLUDED_IDS = new Set([
       'eb2f17ac-715d-e911-a968-000d3a4e32b5', // AI Builder
@@ -259,49 +256,6 @@
       return cat;
     }
 
-    // Probe IDs for discovery
-    const PROBE_IDS = [];
-    for (let i = 0xe0; i <= 0xff; i++) {
-      const id = `${i.toString(16)}2f17ac-715d-e911-a968-000d3a4e32b5`;
-      if (!KNOWN_IDS.includes(id)) PROBE_IDS.push(id);
-    }
-
-    const PROBE_CACHE_KEY = 'releasePlanner.probeCache.v1';
-    const PROBE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
-
-    function readProbeCache() {
-      try {
-        const raw = localStorage.getItem(PROBE_CACHE_KEY);
-        if (!raw) return null;
-        const obj = JSON.parse(raw);
-        if (!obj || typeof obj.ts !== 'number') return null;
-        if (Date.now() - obj.ts > PROBE_CACHE_TTL_MS) return null;
-        return obj;
-      } catch { return null; }
-    }
-
-    function writeProbeCache(products) {
-      try {
-        localStorage.setItem(PROBE_CACHE_KEY, JSON.stringify({ ts: Date.now(), products }));
-      } catch { /* quota or disabled — ignore */ }
-    }
-
-    function applyCachedProbeDiscoveries() {
-      const cache = readProbeCache();
-      if (!cache || !Array.isArray(cache.products)) return false;
-      for (const p of cache.products) {
-        if (!p || !p.id || !p.name) continue;
-        if (PRODUCTS.find(x => x.id === p.id)) continue;
-        if (EXCLUDED_IDS.has(p.id) || EXCLUDED_NAME_RE.test(p.name)) continue;
-        PRODUCTS.push({ id: p.id, name: p.name, category: p.category || 'Other' });
-        categoryByProductName.set(p.name, p.category || 'Other');
-        selectedProductIds.add(p.id);
-      }
-      return true;
-    }
-
-    const IS_LOCAL_SERVER = window.location.protocol === 'http:' &&
-      (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
     const fetchStats = { ok: 0, empty: 0, failed: 0, lastError: null };
 
     // ════════════════════════════════════════════════
@@ -352,33 +306,26 @@
     }
 
     async function fetchProduct(id) {
-      const proxyUrl = '/api/proxy?langCode=en-US&productId=' + id;
-      const directUrl = 'https://releaseplans.microsoft.com/releaseplanner-json/?langCode=en-US&productId=' + id;
-      const tryUrl = async (url, fallback) => {
-        try {
-          const ctrl = new AbortController();
-          const timer = setTimeout(() => ctrl.abort(), 12000);
-          const res = await fetch(url, { signal: ctrl.signal });
-          clearTimeout(timer);
-          if (!res.ok) {
-            fetchStats.failed++;
-            fetchStats.lastError = `HTTP ${res.status} for ${id}`;
-            if (fallback) return tryUrl(fallback, null);
-            return [];
-          }
-          const data = await res.json();
-          const results = Array.isArray(data.results) ? data.results : [];
-          results.forEach(normalizeFeature);
-          if (results.length) fetchStats.ok++; else fetchStats.empty++;
-          return results;
-        } catch (err) {
+      try {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 12000);
+        const res = await fetch('/api/proxy?langCode=en-US&productId=' + encodeURIComponent(id), { signal: ctrl.signal });
+        clearTimeout(timer);
+        if (!res.ok) {
           fetchStats.failed++;
-          fetchStats.lastError = err && err.message ? err.message : String(err);
-          if (fallback) return tryUrl(fallback, null);
+          fetchStats.lastError = `HTTP ${res.status} for ${id}`;
           return [];
         }
-      };
-      return tryUrl(proxyUrl, directUrl);
+        const data = await res.json();
+        const results = Array.isArray(data.results) ? data.results : [];
+        results.forEach(normalizeFeature);
+        if (results.length) fetchStats.ok++; else fetchStats.empty++;
+        return results;
+      } catch (err) {
+        fetchStats.failed++;
+        fetchStats.lastError = err && err.message ? err.message : String(err);
+        return [];
+      }
     }
 
     function dedup(features) {
@@ -422,54 +369,13 @@
       if (!allFeatures.length) {
         if (fetchStats.failed > 0) {
           setLoading(true, `⚠️ ${fetchStats.failed} request${fetchStats.failed !== 1 ? 's' : ''} failed. Last error: ${fetchStats.lastError || 'unknown'}`);
-        } else if (!IS_LOCAL_SERVER) {
-          setLoading(true, '⚠️ No data returned. Browsers block direct calls to releaseplans.microsoft.com (CORS). Run `node server.js` and open http://localhost:3000');
         } else {
-          setLoading(true, '⚠️ Proxy returned empty results for every product. Check server.js console for errors.');
+          setLoading(true, '⚠️ The AI at Work roadmap returned no release plans for the selected products.');
         }
         refreshBtn.disabled = false;
         return;
       }
 
-      if (readProbeCache()) {
-        setLoading(false);
-        refreshBtn.disabled = false;
-        return;
-      }
-
-      const probeTotal = PROBE_IDS.length;
-      let probeCompleted = 0;
-      const updateProbeProgress = () => {
-        probeCompleted++;
-        const pct = Math.round((probeCompleted / probeTotal) * 100);
-        setLoading(true, `Discovering additional products… ${probeCompleted} of ${probeTotal} probed (${pct}%)`, pct);
-      };
-      setLoading(true, `Discovering additional products… 0 of ${probeTotal} probed (0%)`, 0);
-      const probes = await Promise.all(PROBE_IDS.map(id => fetchProduct(id).then(r => { updateProbeProgress(); return r; })));
-      const probeFeats = probes.flat().filter(f => f.FeatureName && !isExcludedFeature(f));
-      const cachedProducts = [];
-      if (probeFeats.length > 0) {
-        const byProduct = {};
-        for (const f of probeFeats) {
-          if (!f.ProductId || !f.Product) continue;
-          if (KNOWN_IDS.includes(f.ProductId)) continue;
-          if (EXCLUDED_IDS.has(f.ProductId) || EXCLUDED_NAME_RE.test(f.Product)) continue;
-          byProduct[f.ProductId] = { name: f.Product, hierarchy: f.ProductHierarchyPath };
-        }
-        for (const [id, info] of Object.entries(byProduct)) {
-          const category = categoryFromHierarchy(info.hierarchy);
-          cachedProducts.push({ id, name: info.name, category });
-          if (!PRODUCTS.find(p => p.id === id)) {
-            PRODUCTS.push({ id, name: info.name, category });
-            categoryByProductName.set(info.name, category);
-            selectedProductIds.add(id);
-          }
-        }
-        allFeatures = dedup([...allFeatures, ...probeFeats]);
-        rebuildFilters();
-        filterAndRender();
-      }
-      writeProbeCache(cachedProducts);
       setLoading(false);
       refreshBtn.disabled = false;
     }
@@ -516,10 +422,6 @@
       return !ga || ga.getTime() > Date.now();
     }
 
-    function enabledAutomatically(f) {
-      return /(users|admin|maker).*automatically|automatically.*(users|admin|maker)/i.test(f.EnabledFor || '');
-    }
-
     function isCopilotAiFeature(f) {
       if (f.AiContribution === 'true') return true;
       return AI_RE.test([f.FeatureName, f.Product, f.ProductArea, f.BusinessValue, f.FeatureDetails].join(' '));
@@ -535,8 +437,6 @@
           test: f => dateInNextDays(f.PublicPreviewDate, 90) || dateInNextDays(f.GADate, 90) },
         { id: 'preview', label: 'In preview', title: 'Public preview has started and general availability has not arrived',
           test: publicPreviewNow },
-        { id: 'auto', label: 'Auto enable', title: 'Enabled For indicates users, admins, or makers are enabled automatically',
-          test: enabledAutomatically },
         { id: 'ai', label: 'Copilot & AI', title: 'Mentions Copilot, AI, or agents, or is marked as an AI contribution',
           test: isCopilotAiFeature },
       ],
@@ -712,7 +612,7 @@
       const typeActive = typeFilter.size > 0 && typeFilter.size < allTypes.length;
       if (typeActive && !typeFilter.has(f.FeatureType)) return false;
 
-      if (aiOnly && f.AiContribution !== 'true') return false;
+      if (aiOnly && !isCopilotAiFeature(f)) return false;
 
       const { from, to } = getDateFilter();
       if (from || to) {
@@ -768,6 +668,15 @@
       updateMultiLabel('status', [...statuses], 'Statuses');
       updateMultiLabel('wave', [...waves], 'Waves');
       updateMultiLabel('type', [...types], 'Types');
+
+      // The roadmap does not publish product area, release wave, or feature
+      // type, so hide those controls when no loaded feature has a value.
+      [['area', areas], ['wave', waves], ['type', types]].forEach(([kind, set]) => {
+        const group = document.getElementById(`au-${kind}-multi`)?.parentElement;
+        if (group) group.style.display = set.size ? '' : 'none';
+      });
+      document.querySelectorAll('#au-timerange option[value="wave"], #au-sort option[value="wave"]')
+        .forEach(o => { o.hidden = o.disabled = !waves.size; });
     }
 
     function renderProductMultiOptions(allNames, hierByName) {
@@ -1090,8 +999,8 @@
     function statusClass(s) {
       if (!s) return 'na';
       const sl = s.toLowerCase();
-      if (sl === 'shipped') return 'shipped';
-      if (sl === 'planned') return 'planned';
+      if (sl === 'shipped' || sl === 'launched') return 'shipped';
+      if (sl === 'planned' || sl === 'rolling out' || sl === 'in development') return 'planned';
       return 'na';
     }
 
@@ -1157,7 +1066,7 @@
       const bv = f.BusinessValue ? sanitize(f.BusinessValue) : '';
       const fd = f.FeatureDetails ? sanitize(f.FeatureDetails) : '';
       const docsUrl = f.DocsUrl ? safeUrl(f.DocsUrl) : '';
-      const blogUrl = f.BlogURL ? safeUrl(f.BlogURL) : '';
+      const roadmapUrl = f.RoadmapUrl ? safeUrl(f.RoadmapUrl) : '';
 
       body.innerHTML = `
         <div class="au-modal-section">
@@ -1168,16 +1077,16 @@
             <dt>Feature Type</dt><dd>${xh(f.FeatureType || '—')}</dd>
             <dt>Release Wave</dt><dd>${xh(getWave(f) || '—')}</dd>
             ${gaDate ? `<dt>GA Date</dt><dd>${xh(gaDate)} (${xh(f.GAStatus || '—')})</dd>` : ''}
-            ${ppDate ? `<dt>Public Preview</dt><dd>${xh(ppDate)} (${xh(f.PPStatus || '—')})</dd>` : ''}
+            ${ppDate ? `<dt>Public Preview</dt><dd>${xh(ppDate)}${f.PPStatus ? ` (${xh(f.PPStatus)})` : ''}</dd>` : ''}
             <dt>Enabled For</dt><dd>${xh(normalizeEnabledFor(f.EnabledFor))}</dd>
             ${f.AiContribution === 'true' ? '<dt>AI</dt><dd>AI Contribution feature</dd>' : ''}
           </dl>
         </div>
         ${bv ? `<div class="au-modal-section"><div class="au-modal-section-title">Business Value</div><div>${bv}</div></div>` : ''}
         ${fd ? `<div class="au-modal-section"><div class="au-modal-section-title">Feature Details</div><div>${fd}</div></div>` : ''}
-        ${(docsUrl && docsUrl !== '#') || (blogUrl && blogUrl !== '#') ? `<div class="au-modal-section">
+        ${(docsUrl && docsUrl !== '#') || (roadmapUrl && roadmapUrl !== '#') ? `<div class="au-modal-section">
           ${(docsUrl && docsUrl !== '#') ? `<a href="${xa(docsUrl)}" target="_blank" rel="noopener" style="color:var(--cp-link);font-size:12px;margin-right:1rem">📄 Documentation</a>` : ''}
-          ${(blogUrl && blogUrl !== '#') ? `<a href="${xa(blogUrl)}" target="_blank" rel="noopener" style="color:var(--cp-link);font-size:12px">📝 Blog Post</a>` : ''}
+          ${(roadmapUrl && roadmapUrl !== '#') ? `<a href="${xa(roadmapUrl)}" target="_blank" rel="noopener" style="color:var(--cp-link);font-size:12px">🗺️ Roadmap item</a>` : ''}
         </div>` : ''}
       `;
       document.getElementById('au-modal').classList.add('open');
@@ -1422,7 +1331,6 @@
     // ════════════════════════════════════════════════
     // INIT
     // ════════════════════════════════════════════════
-    applyCachedProbeDiscoveries();
     loadAll();
 
     // ── AI insights ──────────────────────────────────────────────────────

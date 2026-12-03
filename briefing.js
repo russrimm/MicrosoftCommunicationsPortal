@@ -9,18 +9,25 @@
 const fs = require('fs');
 const path = require('path');
 
-// Release Planner products the briefing tracks. `area` matches the area keys
-// used by weeklybriefing.html so Message Center and Release Planner content
-// share one set of toggles.
+// The Release Planner (releaseplans.microsoft.com) was retired; its plans moved
+// to the AI at Work roadmap (formerly the Microsoft 365 roadmap), served by the
+// Release Communications API below.
+const ROADMAP_API_PATH = '/releasecommunications/api/v2/m365';
+const ROADMAP_ITEM_URL = 'https://www.microsoft.com/en-us/microsoft-365/roadmap?id=';
+
+// Roadmap products the briefing tracks. `roadmapProduct` is the exact product
+// name the roadmap API uses; `area` matches the area keys used by
+// weeklybriefing.html so Message Center and roadmap content share one set of
+// toggles. Power Platform pro development has no roadmap product.
 const BRIEFING_PRODUCTS = [
-  { id: 'e72f17ac-715d-e911-a968-000d3a4e32b5', name: 'Power Apps', area: 'powerapps' },
-  { id: 'e92f17ac-715d-e911-a968-000d3a4e32b5', name: 'Power Automate', area: 'powerautomate' },
-  { id: 'a0e02858-50a4-ea11-a812-000d3a8faea9', name: 'Microsoft Dataverse', area: 'dataverse' },
-  { id: 'dbedfa94-1517-ea11-a811-000d3a8f010c', name: 'Power Platform governance and administration', area: 'governance' },
-  { id: 'f3f92645-5223-ea11-a810-000d3a8f0f1e', name: 'Power Platform pro development', area: 'prodev' },
-  { id: '1197f7de-0a44-ec11-8c62-00224829b77f', name: 'Power Pages', area: 'powerpages' },
+  { id: 'roadmap:power-apps', name: 'Power Apps', area: 'powerapps', roadmapProduct: 'Power Apps' },
+  { id: 'roadmap:power-automate', name: 'Power Automate', area: 'powerautomate', roadmapProduct: 'Power Automate' },
+  { id: 'roadmap:dataverse', name: 'Microsoft Dataverse', area: 'dataverse', roadmapProduct: 'Microsoft Dataverse' },
+  { id: 'roadmap:governance', name: 'Power Platform governance and administration', area: 'governance', roadmapProduct: 'Microsoft Power Platform governance and administration' },
+  { id: 'roadmap:power-pages', name: 'Power Pages', area: 'powerpages', roadmapProduct: 'Power Pages' },
+  { id: 'roadmap:copilot-studio', name: 'Copilot Studio', area: 'copilotstudio', roadmapProduct: 'Microsoft Copilot Studio' },
 ];
-const PRODUCT_BY_ID = new Map(BRIEFING_PRODUCTS.map(p => [p.id, p]));
+const PRODUCT_BY_ROADMAP_NAME = new Map(BRIEFING_PRODUCTS.map(p => [p.roadmapProduct, p]));
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SNAPSHOT_FILE_RE = /^snapshot-(\d{4}-\d{2}-\d{2})\.json$/;
@@ -61,65 +68,60 @@ function firstSentence(text, maxLen) {
   return sentence;
 }
 
-// Release Planner dates arrive as MM/DD/YYYY (month granularity in practice).
-// Returns YYYY-MM-DD or '' when absent/invalid.
-function parsePlannerDate(value) {
-  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(value || '').trim());
+// Roadmap dates arrive as YYYY-MM (month granularity); a full YYYY-MM-DD is
+// also accepted. Returns YYYY-MM-DD (the 1st for a month) or '' when
+// absent/invalid.
+function parseRoadmapDate(value) {
+  const m = /^(\d{4})-(\d{2})(?:-(\d{2}))?$/.exec(String(value || '').trim());
   if (!m) return '';
-  const month = Number(m[1]);
-  const day = Number(m[2]);
+  const month = Number(m[2]);
+  const day = m[3] ? Number(m[3]) : 1;
   if (month < 1 || month > 12 || day < 1 || day > 31) return '';
-  return `${m[3]}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  return `${m[1]}-${m[2]}-${String(day).padStart(2, '0')}`;
 }
 
-function learnUrl(raw) {
-  const safe = /^[a-z0-9][a-z0-9/-]*$/i;
-  const article = String(raw.ArticlePath || '').trim().replace(/^articles\//i, '');
-  if (article && safe.test(article) && !article.includes('..') && article.split('/').length >= 3) {
-    return `https://learn.microsoft.com/en-us/power-platform/release-plan/${article}`;
-  }
-  const segment = String(raw.SegmentPath || raw.GASegmentPath || '').trim();
-  const folder = String(raw.ProductAssociatedFolder || '').trim();
-  if (segment && folder && safe.test(segment) && safe.test(folder) && !folder.includes('..')) {
-    return `https://learn.microsoft.com/en-us/power-platform/release-plan/${segment}/${folder}`;
+// Server-side OData query that returns only the tracked products' items in one
+// request (about 120 items; $top stays under the API's page size).
+function roadmapQueryPath() {
+  const names = BRIEFING_PRODUCTS.map(p => `p eq '${p.roadmapProduct}'`).join(' or ');
+  return `${ROADMAP_API_PATH}?$top=500&$filter=${encodeURIComponent(`products/any(p:${names})`)}`;
+}
+
+// First Microsoft Learn link from the item's "more info" URLs, https only.
+function docsUrl(raw) {
+  for (const value of Array.isArray(raw.moreInfoUrls) ? raw.moreInfoUrls : []) {
+    try {
+      const u = new URL(String(value || '').trim());
+      if (u.protocol === 'https:' && u.hostname === 'learn.microsoft.com') return u.toString();
+    } catch { /* not a URL */ }
   }
   return '';
 }
 
-// Product documentation link, accepted only from Microsoft Learn over https.
-function docsUrl(raw) {
-  const value = String(raw.DocsUrl || '').trim();
-  try {
-    const u = new URL(value);
-    return u.protocol === 'https:' && u.hostname === 'learn.microsoft.com' ? u.toString() : '';
-  } catch {
-    return '';
-  }
-}
-
-function featureKey(raw) {
-  return String(raw.ReleasePlanID || raw.SnapshotId || `${raw.FeatureName}|${raw.ProductId}`);
-}
-
-// Normalize a raw Release Planner record into the compact shape the briefing
-// page and the snapshot store share.
+// Normalize a raw AI at Work roadmap item into the compact shape the briefing
+// page and the snapshot store share. Returns null for items outside the
+// tracked products, cancelled items, and records without an id or title.
 function normalizeFeature(raw) {
-  if (!raw || !raw.FeatureName) return null;
-  const product = PRODUCT_BY_ID.get(raw.ProductId);
-  const benefit = firstSentence(htmlToText(raw.BusinessValue) || htmlToText(raw.FeatureDetails), 220);
+  if (!raw || !/^\d+$/.test(String(raw.id)) || !raw.title) return null;
+  if (/^cancel/i.test(String(raw.status || ''))) return null;
+  const product = (Array.isArray(raw.products) ? raw.products : [])
+    .map(name => PRODUCT_BY_ROADMAP_NAME.get(name))
+    .find(Boolean);
+  if (!product) return null;
+  const id = String(raw.id);
   return {
-    id: featureKey(raw),
-    name: decodeEntities(raw.FeatureName).trim(),
-    product: product ? product.name : decodeEntities(raw.Product || ''),
-    productId: String(raw.ProductId || ''),
-    area: product ? product.area : 'other',
-    productArea: decodeEntities(raw.ProductArea || ''),
-    previewDate: parsePlannerDate(raw.PublicPreviewDate),
-    gaDate: parsePlannerDate(raw.GADate),
-    wave: decodeEntities(raw.GAReleaseWaveName || raw.ReleaseWaveName || ''),
-    enabledFor: decodeEntities(raw.EnabledFor || ''),
-    benefit,
-    url: learnUrl(raw),
+    id: `roadmap-${id}`,
+    name: decodeEntities(raw.title).trim(),
+    product: product.name,
+    productId: product.id,
+    area: product.area,
+    productArea: '',
+    previewDate: parseRoadmapDate(raw.previewAvailabilityDate),
+    gaDate: parseRoadmapDate(raw.generalAvailabilityDate),
+    wave: '',
+    enabledFor: '',
+    benefit: firstSentence(htmlToText(raw.description), 220),
+    url: `${ROADMAP_ITEM_URL}${id}`,
     docsUrl: docsUrl(raw),
   };
 }
@@ -128,13 +130,26 @@ function normalizeFeatures(results) {
   const seen = new Set();
   const out = [];
   for (const raw of Array.isArray(results) ? results : []) {
-    if (/^ai builder$/i.test(String(raw && raw.Product || ''))) continue;
     const feature = normalizeFeature(raw);
     if (!feature || seen.has(feature.id)) continue;
     seen.add(feature.id);
     out.push(feature);
   }
   return out;
+}
+
+// Per-product load status for the API payload. When the roadmap source itself
+// is unavailable every product is marked not-ok so callers never mistake an
+// outage for "no plans".
+function productStatuses(features, unavailable) {
+  return BRIEFING_PRODUCTS.map(product => ({
+    id: product.id,
+    name: product.name,
+    area: product.area,
+    ok: !unavailable,
+    count: unavailable ? 0 : features.filter(f => f.productId === product.id).length,
+    error: unavailable ? 'Unavailable' : null,
+  }));
 }
 
 // Week key = the UTC date of the Monday that starts the ISO week containing `date`.
@@ -331,17 +346,21 @@ function defaultSnapshotDir(env, baseDir) {
 
 module.exports = {
   BRIEFING_PRODUCTS,
+  ROADMAP_API_PATH,
+  ROADMAP_ITEM_URL,
   createSnapshotStore,
   compactForSnapshot,
   currentBriefingWeek,
   defaultSnapshotDir,
   diffSnapshots,
+  docsUrl,
   firstSentence,
   htmlToText,
-  learnUrl,
   normalizeFeature,
   normalizeFeatures,
   parseBriefingWeek,
-  parsePlannerDate,
+  parseRoadmapDate,
+  productStatuses,
+  roadmapQueryPath,
   weekKey,
 };

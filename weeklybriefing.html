@@ -320,8 +320,8 @@
           state.rp = result.rp;
           state.rpState = result.rpState;
           state.rpError = result.rpError;
-          const label = { ok: 'loaded', partial: 'partial', error: 'unavailable' }[state.rpState];
-          setStatus('wb-status-rp', state.rpState === 'ok' ? 'ok' : state.rpState === 'partial' ? 'warn' : 'error', 'Release plans: ' + label);
+          const label = { ok: 'loaded', partial: 'partial', unavailable: 'source unavailable', error: 'unavailable' }[state.rpState];
+          setStatus('wb-status-rp', state.rpState === 'ok' ? 'ok' : (state.rpState === 'partial' || state.rpState === 'unavailable') ? 'warn' : 'error', 'Release plans: ' + label);
         });
       }
 
@@ -339,6 +339,13 @@
               rp: null,
               rpState: 'error',
               rpError: res.status === 401 ? 'Sign in to load release plans.' : (body.error || `Release plan request failed (HTTP ${res.status}).`),
+            };
+          }
+          if (body.unavailable) {
+            return {
+              rp: body,
+              rpState: 'unavailable',
+              rpError: 'The AI at Work roadmap could not be reached, so release plans are left out of this briefing. Use Refresh to try again.',
             };
           }
           const failed = (body.products || []).filter(p => !p.ok).length;
@@ -460,7 +467,7 @@
         return Object.assign(lists, {
           total,
           note: state.rp.baselineWeek ? 'since the week of ' + BM.formatDate(state.rp.baselineWeek, 'short') : '',
-          overflowNote: overflow ? `Plus ${overflow} more change${overflow === 1 ? '' : 's'}. See the Power Platform release plans on Microsoft Learn for the full list.` : '',
+          overflowNote: overflow ? `Plus ${overflow} more change${overflow === 1 ? '' : 's'}. See the AI at Work roadmap for the full list.` : '',
           emptyNote: 'No changes to the tracked release plans since last week.',
         });
       }
@@ -565,7 +572,7 @@
           featuresFootnote: features.length ? 'Dates are Microsoft’s current targets by month and can change.' : '',
           resources: s.resources,
           signature: s.signature,
-          footerNote: 'Sources: Microsoft 365 Message Center and the Microsoft Power Platform release plans on Microsoft Learn. Compiled ' + dateNoWeekday + '.',
+          footerNote: 'Sources: Microsoft 365 Message Center and the AI at Work roadmap. Compiled ' + dateNoWeekday + '.',
           // For the AI / fallback draft
           _candidates: { included, carried, upcoming, features, actionItems, windowLabel },
         };
@@ -733,10 +740,12 @@
         }
         if (state.rpState === 'error') {
           notices.push({ tone: 'error', title: 'Release plans are missing from this briefing.', detail: state.rpError });
+        } else if (state.rpState === 'unavailable') {
+          notices.push({ tone: 'warning', title: 'Release plan source unavailable.', detail: state.rpError });
         } else if (state.rpState === 'partial') {
           notices.push({ tone: 'warning', title: 'Some release plan products did not load.', detail: state.rpError });
         }
-        if (state.rp && !state.rp.diff && state.rpState !== 'loading') {
+        if (state.rp && !state.rp.diff && state.rpState !== 'loading' && state.rpState !== 'unavailable') {
           const snap = state.rp.snapshot;
           const detail = snap === 'unavailable'
             ? 'The server could not read or save weekly snapshots, so week-over-week changes can’t be calculated. Check BRIEFING_SNAPSHOT_DIR.'

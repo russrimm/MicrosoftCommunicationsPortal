@@ -32,17 +32,9 @@ if (envFile) console.log(`[config] Loaded environment from ${envFile}`);
 // Local default is 3014 so this project doesn't fight other local dev servers
 // for 3000. Hosting platforms always set PORT, which still wins.
 const PORT     = Number(process.env.PORT) || 3014;
-const API_HOST = 'releaseplans.microsoft.com';
-// The /en-US/ locale-prefixed path now 301-redirects to the locale-less path;
-// locale is supplied via the langCode query parameter instead.
-const API_PATH = '/releaseplanner-json/';
-// Per-geography rollout data is only published as a rendered page on the same
-// host; the dataset lives in inline script literals that we extract server-side.
-const FEATURE_GEO_PATH = '/en-US/feature-geo/';
-const FEATURE_GEO_TTL_MS = 30 * 60_000;
 const MAX_REDIRECTS = 5;
 
-// Reuse TLS sockets across upstream calls (releaseplans, graph, www.microsoft.com).
+// Reuse TLS sockets across upstream calls (graph, www.microsoft.com).
 // One shared agent dramatically cuts latency when the picker fans out ~30 parallel calls.
 const keepAliveAgent = new https.Agent({ keepAlive: true, maxSockets: 32 });
 
@@ -1561,188 +1553,31 @@ function fetchFabricRoadmap(options, done) {
   }, done, options);
 }
 
-// ── Feature availability by geography ───────────────────────────────────────
-// The upstream Release Planner exposes per-geography rollout data only as a
-// rendered page — there is no JSON endpoint. The page embeds its dataset in two
-// inline literals (`const results = {...}` and `const prodresult = [...]`), so
-// we extract those, normalise them, and hand the client a compact payload.
+// ── Release plans (/proxy, /api/proxy) ──────────────────────────────────────
+// Served from the AI at Work roadmap via the Release Communications API; the
+// retired Release Planner host is never contacted. Only products in
+// releaseplans.js's allow-list reach the upstream query.
+const releasePlans = require('./releaseplans.js');
 
-// Returns the substring starting at `start` (which must be "{" or "[") through
-// its matching close brace/bracket, skipping over anything inside string
-// literals. Returns null when the literal is unterminated.
-function sliceBalanced(src, start) {
-  const open = src[start];
-  const close = open === '{' ? '}' : ']';
-  let depth = 0, inString = false, escaped = false;
-  for (let i = start; i < src.length; i++) {
-    const ch = src[i];
-    if (inString) {
-      if (escaped) escaped = false;
-      else if (ch === '\\') escaped = true;
-      else if (ch === '"') inString = false;
-      continue;
-    }
-    if (ch === '"') { inString = true; continue; }
-    if (ch === open) depth++;
-    else if (ch === close && --depth === 0) return src.slice(start, i + 1);
-  }
-  return null;
-}
-
-function parseEmbeddedJson(html, declarationRe) {
-  const match = declarationRe.exec(html);
-  if (!match) return null;
-  const raw = sliceBalanced(html, match.index + match[0].length - 1);
-  if (!raw) return null;
-  // Upstream emits Windows-style hierarchy paths ("Platform\Dynamics 365")
-  // without escaping the backslash, which is not valid JSON. Escape any
-  // backslash that does not already begin a legal JSON escape sequence.
-  try { return JSON.parse(raw.replace(/\\(?!["\\/bfnrtu])/g, '\\\\')); }
-  catch { return null; }
-}
-
-// Product names arrive HTML-encoded ("Small &amp; Medium Businesses").
-function decodeHtmlEntities(value) {
-  return String(value == null ? '' : value)
-    .replace(/&#(\d+);/g, (_m, code) => String.fromCharCode(Number(code)))
-    .replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
-    .replace(/&lt;/g, '<').replace(/&gt;/g, '>')
-    .replace(/&amp;/g, '&');
-}
-
-// Upstream dates look like "4/26/2024 5:00:00 AM". Parse the components
-// directly — `new Date(...)` would apply the server's local timezone and can
-// shift the date across a month boundary.
-function geoReleaseMonth(value) {
-  const m = /^\s*(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(String(value || ''));
-  if (!m) return '';
-  return `${m[3]}-${String(Number(m[1])).padStart(2, '0')}`;
-}
-
-// Collapses the per-geography rows into one row per feature + status + month,
-// with products/geographies/waves hoisted into shared lookup tables. This turns
-// ~4,000 verbose rows into a few hundred compact ones.
-function buildFeatureGeoPayload(rows, products) {
-  const productIds = new Map();
-  const geoIds = new Map();
-  const waveIds = new Map();
-  const intern = (map, value) => {
-    if (!map.has(value)) map.set(value, map.size);
-    return map.get(value);
-  };
-
-  const byKey = new Map();
-  for (const row of rows) {
-    const productName = decodeHtmlEntities(row.ProductName);
-    const feature = decodeHtmlEntities(row.ReleaseNoteName);
-    const status = decodeHtmlEntities(row.GeoReleaseStatus);
-    const month = geoReleaseMonth(row.GeoReleaseDate);
-    const key = `${row.ReleasePlanID}|${productName}|${feature}|${status}|${month}`;
-    let item = byKey.get(key);
-    if (!item) {
-      item = {
-        p: intern(productIds, productName),
-        f: feature,
-        i: String(row.ReleasePlanID || ''),
-        c: String(row.IsCopilotFeature) === 'true' ? 1 : 0,
-        s: status,
-        d: month,
-        w: intern(waveIds, decodeHtmlEntities(row.GAWave || row.PPWave || '')),
-        g: [],
-      };
-      byKey.set(key, item);
-    }
-    if (row.Geo) {
-      const geoId = intern(geoIds, decodeHtmlEntities(row.Geo).trim());
-      if (!item.g.includes(geoId)) item.g.push(geoId);
-    }
-  }
-
-  const hierarchy = {};
-  for (const entry of products || []) {
-    const name = decodeHtmlEntities(entry.ProductName);
-    if (name) hierarchy[name] = decodeHtmlEntities(entry.HierarchyPath || '');
-  }
-
-  return {
-    products: [...productIds.keys()],
-    hierarchy,
-    geos: [...geoIds.keys()],
-    waves: [...waveIds.keys()],
-    items: [...byKey.values()],
-  };
-}
-
-function fetchFeatureGeo(options, done) {
-  if (typeof options === 'function') { done = options; options = {}; }
-  cachedFetch('featuregeo', FEATURE_GEO_TTL_MS, (cb) => {
-    requestReleasePlans(FEATURE_GEO_PATH, MAX_REDIRECTS, (err, upstream) => {
+function fetchReleasePlans(product, force, done) {
+  cachedFetch(`releaseplans:${product.id}`, 10 * 60_000, (cb) => {
+    httpsGetFollow(M365_UPDATES_HOST, releasePlans.releasePlanQueryPath(product), MAX_REDIRECTS, (err, upstream) => {
       if (err) return cb(err);
-      const { status, body } = upstream;
-      if (status >= 400) return cb(new Error(`Upstream returned status ${status}`));
-      const results = parseEmbeddedJson(body, /const\s+results\s*=\s*\{/);
-      const products = parseEmbeddedJson(body, /const\s+prodresult\s*=\s*\[/);
-      if (!results || !Array.isArray(results.results)) {
-        return cb(new Error('Could not read geography data from the upstream page'));
-      }
-      cb(null, buildFeatureGeoPayload(results.results, products || []));
+      if (upstream.status >= 400) return cb(new Error(`AI at Work roadmap returned status ${upstream.status}`));
+      let parsedBody = null;
+      try { parsedBody = JSON.parse(upstream.body); } catch { /* not JSON */ }
+      if (parsedBody && Array.isArray(parsedBody.value)) return cb(null, parsedBody.value);
+      cb(new Error(`AI at Work roadmap returned non-JSON (status ${upstream.status})`));
     });
-  }, done, options);
-}
-
-function requestReleasePlans(pathname, redirectsLeft, done) {
-  const options = {
-    hostname: API_HOST,
-    path: pathname,
-    method: 'GET',
-    agent: keepAliveAgent,
-    headers: {
-      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-      'Accept': 'application/json, text/html, */*',
-      'Accept-Encoding': 'gzip, deflate',
-    },
-  };
-
-  const req = https.request(options, (apiRes) => {
-    const status = apiRes.statusCode || 0;
-    const location = apiRes.headers.location;
-    const isRedirect = [301, 302, 307, 308].includes(status);
-
-    if (isRedirect && location && redirectsLeft > 0) {
-      const nextUrl = new URL(location, `https://${API_HOST}`);
-      // Only follow redirects that stay on Microsoft-owned hosts and use https.
-      if (nextUrl.protocol !== 'https:' || !isMicrosoftHost(nextUrl.hostname)) {
-        apiRes.resume();
-        return done(new Error(`Refusing redirect to disallowed host "${nextUrl.hostname}"`));
-      }
-      apiRes.resume();
-      requestReleasePlans(`${nextUrl.pathname}${nextUrl.search}`, redirectsLeft - 1, done);
-      return;
-    }
-
-    const enc = (apiRes.headers['content-encoding'] || '').toLowerCase();
-    let stream = apiRes;
-    if (enc === 'gzip') stream = apiRes.pipe(zlib.createGunzip());
-    else if (enc === 'deflate') stream = apiRes.pipe(zlib.createInflate());
-    readBoundedString(stream, UPSTREAM_BODY_MAX, (readErr, body) => {
-      if (readErr) return done(readErr);
-      done(null, { status, body });
-    });
-  });
-
-  req.on('error', (err) => {
-    done(err);
-  });
-  req.setTimeout(UPSTREAM_TIMEOUT_MS, () => req.destroy(new Error('proxy request timeout')));
-
-  req.end();
+  }, done, { force, staleIfErrorMs: 60 * 60_000 });
 }
 
 // ── Empty-product cache ─────────────────────────────────────────────────────
-// The Power Platform Release Planner picker fans out one /proxy call per
-// product. Many product IDs consistently return 0 results — they're valid
-// products with no published release plan. Remembering them avoids the
-// pointless upstream round-trip and the log spam.
+// Legacy: the retired Release Planner picker fanned out one /proxy call per
+// product, and /proxy remembered the IDs that returned 0 results. /proxy no
+// longer consults or updates this cache (roadmap results are cheap to refetch
+// and a stale "empty" must never hide new items); only the admin endpoint below
+// still reads and clears it.
 const EMPTY_PRODUCTS_FILE = path.join(__dirname, 'empty-products.json');
 const EMPTY_TTL_MS = 7 * 24 * 60 * 60 * 1000; // re-check at most weekly
 const emptyProducts = new Map(); // productId -> { ts: number, hits: number }
@@ -1759,7 +1594,7 @@ function loadEmptyProducts() {
       }
     }
     if (emptyProducts.size) {
-      console.log(`[proxy] loaded ${emptyProducts.size} known-empty product IDs (auto-skip enabled)`);
+      console.log(`[proxy] loaded ${emptyProducts.size} legacy known-empty product IDs (no longer consulted by /proxy)`);
     }
   } catch (_e) { /* file missing or unreadable; start empty */ }
 }
@@ -1776,20 +1611,6 @@ function saveEmptyProductsDebounced() {
   }, 1000);
 }
 
-function isKnownEmpty(productId) {
-  const e = emptyProducts.get(productId);
-  if (!e) return false;
-  if (Date.now() - e.ts > EMPTY_TTL_MS) { emptyProducts.delete(productId); return false; }
-  return true;
-}
-
-function recordEmpty(productId) {
-  if (!productId) return;
-  const prev = emptyProducts.get(productId);
-  emptyProducts.set(productId, { ts: Date.now(), hits: (prev ? prev.hits : 0) + 1 });
-  saveEmptyProductsDebounced();
-}
-
 function clearEmpty(productId) {
   if (emptyProducts.delete(productId)) saveEmptyProductsDebounced();
 }
@@ -1797,23 +1618,24 @@ function clearEmpty(productId) {
 loadEmptyProducts();
 
 // ── Weekly Customer Briefing ────────────────────────────────────────────────
-// Release Planner data for the briefing is fetched server-side so each week's
+// Release plan data for the briefing (AI at Work roadmap) is fetched server-side so each week's
 // first complete fetch can be persisted as a snapshot and diffed against the
 // previous week ("what changed this week").
 const briefing = require('./briefing.js');
 const BRIEFING_SNAPSHOT_DIR = briefing.defaultSnapshotDir(process.env, __dirname);
 const briefingSnapshots = briefing.createSnapshotStore({ dir: BRIEFING_SNAPSHOT_DIR, retainWeeks: 12 });
 
-function fetchBriefingProduct(productId, force, done) {
-  cachedFetch(`briefing:rp:${productId}`, 10 * 60_000, (cb) => {
-    const p = `${API_PATH}?langCode=en-US&productId=${encodeURIComponent(productId)}`;
-    requestReleasePlans(p, MAX_REDIRECTS, (err, upstream) => {
+// Weekly briefing release plans come from the AI at Work roadmap (the retired
+// Release Planner's replacement), fetched once for all tracked products.
+function fetchBriefingRoadmap(force, done) {
+  cachedFetch('briefing:roadmap', 10 * 60_000, (cb) => {
+    httpsGetFollow(M365_UPDATES_HOST, briefing.roadmapQueryPath(), MAX_REDIRECTS, (err, upstream) => {
       if (err) return cb(err);
+      if (upstream.status >= 400) return cb(new Error(`AI at Work roadmap returned status ${upstream.status}`));
       let parsedBody = null;
       try { parsedBody = JSON.parse(upstream.body); } catch { /* not JSON */ }
-      if (parsedBody && Array.isArray(parsedBody.results)) return cb(null, parsedBody.results);
-      if (/["']results["']\s*:\s*\[\s*\]/.test(upstream.body)) return cb(null, []);
-      cb(new Error(`Release Planner returned non-JSON (status ${upstream.status})`));
+      if (parsedBody && Array.isArray(parsedBody.value)) return cb(null, parsedBody.value);
+      cb(new Error(`AI at Work roadmap returned non-JSON (status ${upstream.status})`));
     });
   }, done, { force, staleIfErrorMs: 6 * 60 * 60_000 });
 }
@@ -2091,7 +1913,7 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  // ── Weekly briefing: Release Planner features + week-over-week diff ──────
+  // ── Weekly briefing: AI at Work roadmap plans + week-over-week diff ──────
   // GET /api/briefing/release-plan[?week=YYYY-MM-DD][&refresh=1]
   // `week` is the briefing Monday. Only the current briefing week saves a
   // snapshot; any week diffs against the newest snapshot older than it.
@@ -2106,39 +1928,26 @@ const server = http.createServer((req, res) => {
     if (!week) {
       return sendJson(req, res, 400, { error: 'week must be a Monday (YYYY-MM-DD) no later than the current briefing week' });
     }
-    const products = briefing.BRIEFING_PRODUCTS;
-    const statuses = new Array(products.length);
-    const features = [];
-    let latestMeta = null;
-    let pending = products.length;
-    products.forEach((product, i) => {
-      fetchBriefingProduct(product.id, refresh, (err, results, cacheMeta) => {
-        const normalized = err ? [] : briefing.normalizeFeatures(results);
-        if (err) console.error(`[briefing] ${product.name}:`, err.message);
-        features.push(...normalized);
-        statuses[i] = {
-          id: product.id,
-          name: product.name,
-          area: product.area,
-          ok: !err,
-          count: normalized.length,
-          error: err ? 'Unavailable' : null,
-        };
-        if (cacheMeta && (!latestMeta || cacheMeta.status === 'stale')) latestMeta = cacheMeta;
-        if (--pending === 0) finishBriefing();
-      });
+    fetchBriefingRoadmap(refresh, (err, results, cacheMeta) => {
+      if (err) console.error('[briefing] AI at Work roadmap:', err.message);
+      const features = err ? [] : briefing.normalizeFeatures(results);
+      const statuses = briefing.productStatuses(features, !!err);
+      finishBriefing(features, statuses, cacheMeta, !!err);
     });
 
-    function finishBriefing() {
+    function finishBriefing(features, statuses, cacheMeta, unavailable) {
       const okIds = statuses.filter(s => s.ok).map(s => s.id);
       const failed = statuses.filter(s => !s.ok).length;
-      const meta = feedMetadata('Microsoft Release Plans', latestMeta,
-        failed ? `${failed} of ${statuses.length} Release Planner products could not be loaded.` : null);
+      const meta = feedMetadata('AI at Work roadmap', cacheMeta,
+        unavailable ? 'The AI at Work roadmap could not be reached, so release plans are unavailable.' : null);
       const respond = (diff, baselineWeek, snapshotStatus) => {
-        sendJson(req, res, okIds.length ? 200 : 502, {
+        // A source outage is reported in the payload (HTTP 200) so the page can
+        // show a "source unavailable" note instead of a hard error.
+        sendJson(req, res, 200, {
           week,
           features,
           products: statuses,
+          unavailable,
           diff,
           baselineWeek,
           snapshot: snapshotStatus,
@@ -2151,7 +1960,10 @@ const server = http.createServer((req, res) => {
         let diff = null;
         if (baseline) {
           const baselineIds = new Set(baseline.productIds || []);
-          diff = briefing.diffSnapshots(baseline, features, okIds.filter(id => baselineIds.has(id)));
+          const comparable = okIds.filter(id => baselineIds.has(id));
+          // A baseline saved from the retired Release Planner shares no products
+          // with the roadmap, so there is nothing valid to compare.
+          if (comparable.length) diff = briefing.diffSnapshots(baseline, features, comparable);
         }
         const baselineWeek = baseline ? baseline.week : null;
         // Only a complete fetch for the current briefing week may become a
@@ -2175,7 +1987,7 @@ const server = http.createServer((req, res) => {
             console.error('[briefing] snapshot save failed:', saveErr.message);
             return respond(diff, baselineWeek, 'unavailable');
           }
-          if (result.created) console.log(`[briefing] saved Release Planner snapshot for week of ${week}`);
+          if (result.created) console.log(`[briefing] saved roadmap snapshot for week of ${week}`);
           respond(diff, baselineWeek, readErr ? 'unavailable' : (result.created ? 'created' : 'existing'));
         });
       });
@@ -2576,23 +2388,16 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  // ── Feature availability by geography JSON endpoint ────────────────────
+  // ── Regional release plans (retired) ──────────────────────────────────
+  // Per-geography rollout data was only published by the retired Release
+  // Planner. No live source has it, so the endpoint answers 410 Gone instead
+  // of serving stale or invented data.
   if (parsed.pathname === '/api/featuregeo') {
-    if (!checkRateLimit(req, res, 60, 60_000)) return;
-    const refresh = parsed.searchParams.get('refresh') === '1';
-    fetchFeatureGeo({ force: refresh, staleIfErrorMs: 7 * 24 * 60 * 60_000 }, (err, payload, cacheMeta) => {
-      if (err) {
-        console.error('[featuregeo] fetch error:', err.message);
-        return sendJson(req, res, 502, {
-          items: [],
-          error: 'Regional release-plan data is temporarily unavailable. Try again shortly.',
-        }, corsHeaders(req));
-      }
-      const meta = feedMetadata('Microsoft Release Plans', cacheMeta);
-      console.log(`[featuregeo] ${payload.items.length} features across ${payload.geos.length} geographies`);
-      sendJson(req, res, 200, { ...payload, meta }, feedHeaders(req, meta, 900, refresh));
-    });
-    return;
+    return sendJson(req, res, 410, {
+      items: [],
+      retired: true,
+      error: 'Regional release plans are retired: the Release Planner source (releaseplans.microsoft.com) no longer exists and no live source publishes per-geography rollout data.',
+    }, corsHeaders(req));
   }
 
   // ── Proxy endpoint ──────────────────────────────────────────────────────────
@@ -2600,7 +2405,7 @@ const server = http.createServer((req, res) => {
   // forwards paths beginning with /api to a linked backend, so the client calls
   // /api/proxy; /proxy stays for local runs and direct App Service deployments.
   if (parsed.pathname === '/proxy' || parsed.pathname === '/api/proxy') {
-    // Generous limit: the Release Planner picker fans out ~30 parallel calls per
+    // Generous limit: the release plans picker fans out ~30 parallel calls per
     // page load, so this caps abuse without breaking normal use.
     if (!checkRateLimit(req, res, 600, 60_000)) return;
     const productId = parsed.searchParams.get('productId') || '';
@@ -2615,93 +2420,35 @@ const server = http.createServer((req, res) => {
       return sendJson(req, res, 400, { error: 'Invalid langCode' }, corsHeaders(req));
     }
 
-    // Short-circuit IDs that recently returned 0 results — skip the upstream call entirely.
-    // That memory is for the en-US picker; other locales must not inherit the skip.
-    if (productId && langCode.toLowerCase() === 'en-us' && !force && isKnownEmpty(productId)) {
-      res.writeHead(200, {
-        'Content-Type': 'application/json; charset=utf-8',
-        'Cache-Control': 'max-age=300, stale-while-revalidate=600',
-        'X-Empty-Cache': 'hit',
-        ...corsHeaders(req),
-      });
-      res.end(JSON.stringify({ results: [], cached: 'empty' }));
-      return;
+    if (!productId) {
+      return sendJson(req, res, 400, { error: 'productId is required' }, corsHeaders(req));
     }
 
-    const proxyPath = `${API_PATH}?langCode=${encodeURIComponent(langCode)}&productId=${encodeURIComponent(productId)}`;
-    const cacheKey = `releaseplans:${langCode.toLowerCase()}:${productId || 'all'}`;
-    cachedFetch(cacheKey, 10 * 60_000, (cb) => {
-      requestReleasePlans(proxyPath, MAX_REDIRECTS, (err, upstream) => {
-        if (err) return cb(err);
-        cb(null, upstream);
+    // Release plans now come from the AI at Work roadmap, which is English-only
+    // and has no per-product empty-state cache. Products with no roadmap
+    // equivalent (for example Power Platform pro development) return an empty list.
+    const product = releasePlans.releasePlanProduct(productId);
+    const source = 'AI at Work roadmap';
+    if (!product) {
+      return sendJson(req, res, 200, { results: [], source, unsupported: true }, {
+        'Cache-Control': 'max-age=300, stale-while-revalidate=600',
+        ...corsHeaders(req),
       });
-    }, (err, upstream) => {
+    }
+
+    fetchReleasePlans(product, force, (err, items) => {
       if (err) {
         console.error('[proxy] error:', err.message);
-        res.writeHead(502, { 'Content-Type': 'application/json', ...corsHeaders(req) });
-        res.end(JSON.stringify({ results: [], error: err.message }));
-        return;
+        return sendJson(req, res, 502, {
+          results: [],
+          error: 'Release plan data is temporarily unavailable. Try again shortly.',
+        }, corsHeaders(req));
       }
-
-      const { status, body } = upstream;
-        // Upstream sometimes returns HTML (login redirect, error page) instead of JSON.
-        // Other product IDs return malformed JSON containing Liquid templating errors —
-        // e.g. literal "Liquid error: ..." text inside what should be arrays. We still
-        // want to treat those as "no release plan published" rather than fail.
-        let parsedBody = null;
-        try { parsedBody = JSON.parse(body); } catch { /* not JSON */ }
-        // Recover the "empty results" case from malformed bodies: if strict parse
-        // failed but the body unambiguously contains `"results": []`, treat as empty.
-        const looksLikeEmpty = !parsedBody && /["']results["']\s*:\s*\[\s*\]/.test(body);
-        const count = parsedBody && Array.isArray(parsedBody.results) ? parsedBody.results.length : 0;
-        const isEmpty = (parsedBody && count === 0) || looksLikeEmpty;
-      // Only log non-success or noteworthy cases; normal 200 responses stay quiet.
-      if (status !== 200 || looksLikeEmpty || !parsedBody) {
-        console.log(`[proxy] ${status} ${productId} \u2192 ${count} results (${body.length} bytes)${looksLikeEmpty ? ' [recovered-empty]' : ''}${!parsedBody ? ' [unparseable]' : ''}`);
-      }
-        // Update empty-product cache based on this response.
-        if (productId) {
-          if (isEmpty) recordEmpty(productId);
-          else if (parsedBody && count > 0) clearEmpty(productId);
-        }
-        if (parsedBody) {
-          res.writeHead(200, {
-            'Content-Type': 'application/json; charset=utf-8',
-            'X-Content-Type-Options': 'nosniff',
-            'Cache-Control': 'max-age=300, stale-while-revalidate=600',
-            ...corsHeaders(req),
-          });
-          res.end(body);
-        } else if (looksLikeEmpty) {
-          // Malformed upstream but clearly empty — return clean JSON.
-          res.writeHead(200, {
-            'Content-Type': 'application/json; charset=utf-8',
-            'Cache-Control': 'max-age=300, stale-while-revalidate=600',
-            'X-Empty-Cache': 'recovered',
-            ...corsHeaders(req),
-          });
-          res.end(JSON.stringify({ results: [], recovered: true }));
-        } else {
-          // Upstream returned non-JSON; pass through a structured error
-          res.writeHead(200, {
-            'Content-Type': 'application/json; charset=utf-8',
-            ...corsHeaders(req),
-          });
-          // Log the preview server-side only; do not echo upstream bytes to clients.
-          console.error(`[proxy] upstream non-JSON (status ${status}): ${body.slice(0, 200)}`);
-          res.end(JSON.stringify({
-            results: [],
-            error: `Upstream returned non-JSON (status ${status}, ${body.length} bytes)`,
-          }));
-        }
-    }, {
-      force,
-      staleIfErrorMs: 60 * 60_000,
-      shouldCache: (value) => {
-        if (!value || value.status >= 400 || typeof value.body !== 'string') return false;
-        try { return !!JSON.parse(value.body); }
-        catch { return false; }
-      },
+      const results = releasePlans.toReleasePlans(items, product);
+      sendJson(req, res, 200, { results, source }, {
+        'Cache-Control': 'max-age=300, stale-while-revalidate=600',
+        ...corsHeaders(req),
+      });
     });
     return;
   }

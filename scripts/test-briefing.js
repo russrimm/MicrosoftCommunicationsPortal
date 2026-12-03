@@ -14,8 +14,8 @@ const vm = require('node:vm');
 const briefing = require('../briefing.js');
 
 const ROOT = path.join(__dirname, '..');
-const POWER_PAGES = '1197f7de-0a44-ec11-8c62-00224829b77f';
-const POWER_APPS = 'e72f17ac-715d-e911-a968-000d3a4e32b5';
+const POWER_PAGES = 'roadmap:power-pages';
+const POWER_APPS = 'roadmap:power-apps';
 
 // Values created inside the vm context have foreign prototypes; compare plain copies.
 const plain = (value) => JSON.parse(JSON.stringify(value));
@@ -31,16 +31,14 @@ function loadBrowserModules() {
 
 function rawFeature(overrides) {
   return Object.assign({
-    ReleasePlanID: 'rp-1',
-    FeatureName: 'Configure site analytics &amp; server logging',
-    ProductId: POWER_PAGES,
-    Product: 'Power Pages',
-    ProductArea: 'Administration and governance',
-    PublicPreviewDate: '09/01/2026',
-    GADate: '',
-    BusinessValue: '<p>You can monitor your site traffic with ease. Track page views and more.</p>',
-    ArticlePath: 'articles/2026wave1/power-pages/configure-site-analytics-server-logging',
-    ReleaseWaveName: '2026 release wave 1',
+    id: 12345,
+    title: 'Power Pages: Configure site analytics &amp; server logging',
+    description: '<p>You can monitor your site traffic with ease. Track page views and more.</p>',
+    products: ['Power Pages'],
+    status: 'In development',
+    previewAvailabilityDate: '2026-09',
+    generalAvailabilityDate: null,
+    moreInfoUrls: ['https://example.com/blog', 'https://learn.microsoft.com/en-us/power-pages/admin/site-analytics'],
   }, overrides);
 }
 
@@ -65,37 +63,65 @@ test('briefing week treats weekend prep as the coming Monday and validates clien
   assert.equal(briefing.parseBriefingWeek('../x', sunday), null);
 });
 
-test('parsePlannerDate accepts MM/DD/YYYY only', () => {
-  assert.equal(briefing.parsePlannerDate('09/01/2026'), '2026-09-01');
-  assert.equal(briefing.parsePlannerDate(''), '');
-  assert.equal(briefing.parsePlannerDate('13/01/2026'), '');
-  assert.equal(briefing.parsePlannerDate('Sep 2026'), '');
+test('parseRoadmapDate accepts YYYY-MM and YYYY-MM-DD only', () => {
+  assert.equal(briefing.parseRoadmapDate('2026-09'), '2026-09-01');
+  assert.equal(briefing.parseRoadmapDate('2026-09-15'), '2026-09-15');
+  assert.equal(briefing.parseRoadmapDate(null), '');
+  assert.equal(briefing.parseRoadmapDate('2026-13'), '');
+  assert.equal(briefing.parseRoadmapDate('09/01/2026'), '');
 });
 
-test('normalizeFeature trims business value, decodes names, and builds a Learn URL', () => {
+test('roadmapQueryPath asks the AI at Work roadmap API for exactly the tracked products', () => {
+  const p = briefing.roadmapQueryPath();
+  assert.ok(p.startsWith('/releasecommunications/api/v2/m365?$top=500&$filter='));
+  const filter = decodeURIComponent(p.split('$filter=')[1]);
+  for (const product of briefing.BRIEFING_PRODUCTS) assert.ok(filter.includes(`p eq '${product.roadmapProduct}'`), product.name);
+  assert.ok(!p.includes(' '), 'filter must be URL-encoded');
+});
+
+test('normalizeFeature maps a roadmap item, decodes the title, and links the roadmap and Learn', () => {
   const f = briefing.normalizeFeature(rawFeature());
-  assert.equal(f.id, 'rp-1');
-  assert.equal(f.name, 'Configure site analytics & server logging');
+  assert.equal(f.id, 'roadmap-12345');
+  assert.equal(f.name, 'Power Pages: Configure site analytics & server logging');
   assert.equal(f.area, 'powerpages');
+  assert.equal(f.productId, POWER_PAGES);
   assert.equal(f.previewDate, '2026-09-01');
   assert.equal(f.gaDate, '');
   assert.equal(f.benefit, 'You can monitor your site traffic with ease.');
-  assert.equal(f.url, 'https://learn.microsoft.com/en-us/power-platform/release-plan/2026wave1/power-pages/configure-site-analytics-server-logging');
+  assert.equal(f.url, 'https://www.microsoft.com/en-us/microsoft-365/roadmap?id=12345');
+  assert.equal(f.docsUrl, 'https://learn.microsoft.com/en-us/power-pages/admin/site-analytics');
 
-  const unsafe = briefing.normalizeFeature(rawFeature({ ArticlePath: 'articles/../../evil', SegmentPath: '', ProductAssociatedFolder: '' }));
-  assert.equal(unsafe.url, '');
-  const offsite = briefing.normalizeFeature(rawFeature({ DocsUrl: 'https://evil.example.com/x' }));
+  const offsite = briefing.normalizeFeature(rawFeature({ moreInfoUrls: ['https://evil.example.com/x', 'not a url'] }));
   assert.equal(offsite.docsUrl, '');
+  // The first tracked product in the item's list decides its area.
+  const multi = briefing.normalizeFeature(rawFeature({ products: ['Word', 'Microsoft Copilot Studio', 'Power Apps'] }));
+  assert.equal(multi.area, 'copilotstudio');
 });
 
-test('normalizeFeatures drops AI Builder, duplicates, and unnamed records', () => {
+test('normalizeFeatures drops untracked products, cancelled items, duplicates, and malformed records', () => {
   const list = briefing.normalizeFeatures([
     rawFeature(),
     rawFeature(),
-    rawFeature({ ReleasePlanID: 'rp-2', Product: 'AI Builder' }),
-    rawFeature({ ReleasePlanID: 'rp-3', FeatureName: '' }),
+    rawFeature({ id: 2, products: ['Microsoft Teams'] }),
+    rawFeature({ id: 3, status: 'Cancelled' }),
+    rawFeature({ id: 4, title: '' }),
+    rawFeature({ id: 'abc' }),
+    null,
   ]);
-  assert.deepEqual(list.map(f => f.id), ['rp-1']);
+  assert.deepEqual(list.map(f => f.id), ['roadmap-12345']);
+  assert.deepEqual(briefing.normalizeFeatures(undefined), []);
+});
+
+test('productStatuses reports an outage per product instead of an empty-but-ok result', () => {
+  const features = briefing.normalizeFeatures([rawFeature(), rawFeature({ id: 9, products: ['Power Apps'] })]);
+  const ok = briefing.productStatuses(features, false);
+  assert.equal(ok.length, briefing.BRIEFING_PRODUCTS.length);
+  assert.ok(ok.every(s => s.ok && s.error === null));
+  assert.equal(ok.find(s => s.id === POWER_PAGES).count, 1);
+  assert.equal(ok.find(s => s.id === 'roadmap:dataverse').count, 0);
+
+  const down = briefing.productStatuses([], true);
+  assert.ok(down.every(s => !s.ok && s.count === 0 && s.error === 'Unavailable'));
 });
 
 test('diffSnapshots classifies added, removed, slipped, pulled-in, and dated features', () => {

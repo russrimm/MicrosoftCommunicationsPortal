@@ -11,7 +11,7 @@
 
   var DAY_MS = 24 * 60 * 60 * 1000;
 
-  // Product areas shared by Message Center and Release Planner content, in
+  // Product areas shared by Message Center and roadmap content, in
   // reader priority order. `color` is used for the area pill in the email.
   var AREAS = [
     { key: 'copilotstudio', label: 'Copilot Studio', color: '#6d28d9', defaultOn: true },
@@ -107,7 +107,7 @@
     return MONTH_SHORT[d.getMonth()] + ' ' + d.getDate() + ', ' + d.getFullYear();
   }
 
-  // Release Planner window: whole calendar months starting with the
+  // Roadmap window: whole calendar months starting with the
   // briefing's month. Returns inclusive start / exclusive end ISO dates.
   function monthWindow(briefingIso, months) {
     var d = parseIso(briefingIso) || new Date();
@@ -360,7 +360,7 @@
     return parsed.updated && parsed.modified >= startIso && parsed.modified < endIso;
   }
 
-  // ── Release Planner ─────────────────────────────────────────────────────
+  // ── Roadmap release plans ───────────────────────────────────────────────
   function inRange(iso, win) {
     return !!iso && iso >= win.start && iso < win.end;
   }
