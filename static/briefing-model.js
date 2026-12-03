@@ -1,8 +1,8 @@
 /**
  * Weekly Customer Briefing — data model helpers (browser).
  *
- * Pure functions that turn raw Message Center posts and normalized Release
- * Planner features into the prioritized structure rendered by
+ * Pure functions that turn raw Message Center posts and normalized
+ * roadmap release plan features into the prioritized structure rendered by
  * static/briefing-email.js. No DOM access, so scripts/test-briefing.js can
  * exercise it in a Node `vm` context.
  */

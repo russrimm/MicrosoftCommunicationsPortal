@@ -82,7 +82,7 @@ test('toReleasePlans drops cancelled, duplicate, and malformed records', () => {
 
 test('server code and pages no longer contact the retired Release Planner host', () => {
   const server = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
-  assert.doesNotMatch(server, /requestReleasePlans|releaseplanner-json|feature-geo\/|API_HOST/);
+  assert.doesNotMatch(server, /requestReleasePlans|releaseplanner-json|feature-geo\/|API_HOST|empty-products|ADMIN_TOKEN/);
   assert.doesNotMatch(server, /hostname:\s*['"]releaseplans\.microsoft\.com/);
   for (const page of ['powerplatform.html', 'guidedreport.html', 'featuregeo.html']) {
     const html = fs.readFileSync(path.join(ROOT, page), 'utf8');

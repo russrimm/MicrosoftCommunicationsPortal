@@ -22,9 +22,11 @@ const PAGES = [
 ];
 
 // Extra element-level captures: the generated Monday email is the weekly
-// briefing's main deliverable, so it gets its own full-height image.
+// briefing's main deliverable, so it gets its own full-height image, and the
+// Service Health post-incident review panel sits below the fold.
 const ELEMENT_SHOTS = [
   { slug: 'weekly-briefing-email', url: '/weeklybriefing', selector: '#wb-preview', maxHeight: 1500 },
+  { slug: 'service-health-pir', url: '/servicehealth', selector: '#sh-pir-panel', maxHeight: 900 },
 ];
 
 // ONLY=home,weekly-briefing re-captures just those slugs.
