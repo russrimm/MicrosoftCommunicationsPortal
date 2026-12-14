@@ -84,11 +84,12 @@
       nowrap ? 'white-space:nowrap' : 'word-break:break-word',
     ].join(';') + ';';
     const nowrapAttr = nowrap ? ' nowrap="nowrap"' : '';
+    const labelAttr  = opts.label ? ' data-label="' + escapeAttr(opts.label) + '"' : '';
     return '<td bgcolor="' + bg + '" align="' + align + '" valign="' + valign
-      + '"' + nowrapAttr + ' style="' + style + '">' + (inner || '—') + '</td>';
+      + '"' + nowrapAttr + labelAttr + ' style="' + style + '">' + (inner || '—') + '</td>';
   }
 
-  function headerCell(label) {
+  function headerCell(label, width) {
     const style = [
       'background-color:' + C.headerBg,
       'color:' + C.headerTxt,
@@ -102,7 +103,8 @@
       'mso-line-height-rule:exactly',
       'line-height:1.35',
       'white-space:nowrap',
-    ].join(';') + ';';
+      width ? 'width:' + width : '',
+    ].filter(Boolean).join(';') + ';';
     return '<th bgcolor="' + C.headerBg + '" align="left" valign="top" style="'
       + style + '">' + escapeHtml(label) + '</th>';
   }
@@ -123,20 +125,24 @@
     const columns  = spec.columns  || [];
     const rows     = spec.rows     || [];
 
-    const thead = '<tr>' + columns.map(headerCell).join('') + '</tr>';
+    const widths     = Array.isArray(spec.columnWidths) ? spec.columnWidths : [];
+    const responsive = !!spec.responsive;
+
+    const thead = '<tr>' + columns.map((c, i) => headerCell(c, widths[i])).join('') + '</tr>';
 
     const tbody = rows.map((cells, i) => {
       const even = i % 2 === 1;
-      const cellsHtml = cells.map(c => {
+      const cellsHtml = cells.map((c, ci) => {
+        const label = responsive ? columns[ci] : '';
         // Accept either a plain string (escape it) or { html, align, valign, nowrap }
         // where `html` is pre-escaped trusted markup (e.g. an <a> link).
         if (c && typeof c === 'object' && 'html' in c) {
-          return cell(c.html, { even, escape: false, align: c.align, valign: c.valign, nowrap: c.nowrap });
+          return cell(c.html, { even, escape: false, align: c.align, valign: c.valign, nowrap: c.nowrap, label });
         }
         if (c && typeof c === 'object' && 'value' in c) {
-          return cell(c.value, { even, align: c.align, valign: c.valign, nowrap: c.nowrap });
+          return cell(c.value, { even, align: c.align, valign: c.valign, nowrap: c.nowrap, label });
         }
-        return cell(c, { even });
+        return cell(c, { even, label });
       }).join('');
       return '<tr>' + cellsHtml + '</tr>';
     }).join('\n');
@@ -170,6 +176,28 @@
     const pStyle  = 'font-size:12px;color:' + C.muted + ';margin:0 0 14px;'
       + "font-family:'Segoe UI',Calibri,Arial,sans-serif;";
 
+    const responsiveCss = responsive
+      ? '  <style>\n'
+        + '    /* Responsive digest: scroll wrapper for mid widths, stacked cards on phones. Outlook ignores this. */\n'
+        + '    .oe-scroll { width:100%; overflow-x:auto; -webkit-overflow-scrolling:touch; }\n'
+        + '    .oe-data { table-layout:auto; }\n'
+        + '    .oe-data td, .oe-data th { overflow-wrap:anywhere; }\n'
+        + '    @media screen and (max-width:640px) {\n'
+        + '      body { padding:12px !important; }\n'
+        + '      .oe-data, .oe-data tbody, .oe-data tr, .oe-data td { display:block !important; width:auto !important; }\n'
+        + '      .oe-data thead { position:absolute; left:-9999px; top:auto; width:1px; height:1px; overflow:hidden; }\n'
+        + '      .oe-data tr { margin:0 0 12px; border:1px solid ' + C.border + '; border-radius:6px; overflow:hidden; }\n'
+        + '      .oe-data td { border:0 !important; border-bottom:1px solid ' + C.cellBd + ' !important; white-space:normal !important; }\n'
+        + '      .oe-data td::before { content:attr(data-label); display:block; font-size:11px; font-weight:600;\n'
+        + '        text-transform:uppercase; letter-spacing:.03em; color:' + C.muted + '; margin:0 0 2px; }\n'
+        + '    }\n'
+        + '    @media print { .oe-scroll { overflow:visible; } .oe-data tr { page-break-inside:avoid; } }\n'
+        + '  </style>\n'
+      : '';
+    const tableClass = responsive ? ' class="oe-data"' : '';
+    const wrapOpen   = responsive ? '<div class="oe-scroll">' : '';
+    const wrapClose  = responsive ? '</div>' : '';
+
     return '<!DOCTYPE html>\n'
       + '<html lang="en">\n'
       + '<head>\n'
@@ -188,6 +216,7 @@
       + '    /* Standalone browser fallback only — Outlook strips this. */\n'
       + '    body { background:' + C.bg + '; color:' + C.text + "; font-family:'Segoe UI',Calibri,Arial,sans-serif; }\n"
       + '  </style>\n'
+      + responsiveCss
       + '</head>\n'
       + '<body bgcolor="' + C.bg + '" style="' + bodyStyle + '">\n'
       + '  <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" '
@@ -195,11 +224,11 @@
       + '    <tr><td bgcolor="' + C.bg + '" style="background-color:' + C.bg + ';padding:0;">\n'
       + '      <h2 style="' + h2Style + '">' + escapeHtml(title) + '</h2>\n'
       + (subtitle ? '      <p style="' + pStyle + '">' + escapeHtml(subtitle) + '</p>\n' : '')
-      + '      <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" '
+      + '      ' + wrapOpen + '<table' + tableClass + ' role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" '
       + 'bgcolor="' + C.bg + '" style="' + tableStyle + '">\n'
       + '        <thead>' + thead + '</thead>\n'
       + '        <tbody>\n' + tbody + '\n        </tbody>\n'
-      + '      </table>\n'
+      + '      </table>' + wrapClose + '\n'
       + '    </td></tr>\n'
       + '  </table>\n'
       + '</body>\n'
