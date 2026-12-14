@@ -807,6 +807,8 @@
     // ════════════════════════════════
     const MC_WEEKLY_DAYS = 7;
     const MC_WEEKLY_SCOPE_RE = /power platform|power automate|power apps|power pages|dataverse|copilot studio/i;
+    const MC_DIGEST_COLUMNS = ['Message ID', 'Product / Service', 'Title', 'Published', 'Summary'];
+    const MC_DIGEST_COLUMN_WIDTHS = [110, 170, 260, 110];
 
     // Ignores every on-page filter: scope is product plus last-modified date only.
     function getWeeklyPowerPlatformRows(now) {
@@ -833,6 +835,7 @@
       const rows = getWeeklyPowerPlatformRows();
       if (!rows.length) { alert(`No Power Platform or Copilot Studio posts were updated in the last ${MC_WEEKLY_DAYS} days.`); return; }
       exportMessagesToHtml(rows, 'html', {
+        digest: true,
         title: 'Power Platform & Copilot Studio Message Center: last ' + MC_WEEKLY_DAYS + ' days',
         filenamePrefix: 'messagecenter-powerplatform-last' + MC_WEEKLY_DAYS + 'd-',
       });
@@ -864,6 +867,7 @@
         return isNaN(d.getTime()) ? String(v) : d.toLocaleString();
       };
 
+      const digest = !!opts.digest;
       const tableRows = rows.map(msg => {
         const tags = (msg.tags || []).map(t => String(t).toLowerCase());
         const isUpdated = tags.some(t => t.includes('updated'));
@@ -873,13 +877,17 @@
         const severity = (msg.severity || 'normal');
         const messageId = msg.id ? String(msg.id) : '';
         const messageLink = messageId
-          ? window.OutlookExport.link(messageExternalUrl(messageId), messageId)
+          ? (digest ? window.OutlookExport.plainLink : window.OutlookExport.link)(messageExternalUrl(messageId), messageId)
           : '—';
         const summary = String(getMessageDescription(msg) || '')
           .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
         const statusHtml = window.OutlookExport.escapeHtml(status) + (isMajor ? ' <strong>(Major)</strong>' : '');
+        const idCell = messageId ? { html: messageLink, nowrap: true } : messageLink;
+        if (digest) {
+          return [idCell, services, msg.title || '—', fmtDate(msg.startDateTime), summary || '—'];
+        }
         return [
-          messageId ? { html: messageLink, nowrap: true } : messageLink,
+          idCell,
           services,
           msg.title || '—',
           msg.category || '—',
@@ -898,8 +906,11 @@
           (messageCenterWarning ? ' • Partial data: ' + messageCenterWarning : ''),
         filename: (opts.filenamePrefix || 'messagecenter-export-') + window.CPUtil.formatDateInput(new Date()) + '.html',
         baseFilename: (opts.filenamePrefix || 'messagecenter-export-') + window.CPUtil.formatDateInput(new Date()),
-        columns:  ['Message ID', 'Product / Service', 'Title', 'Category', 'Severity', 'Status',
+        columns:  digest ? MC_DIGEST_COLUMNS : ['Message ID', 'Product / Service', 'Title', 'Category', 'Severity', 'Status',
                    'Published', 'Last Modified', 'Summary'],
+        columnWidths: digest ? MC_DIGEST_COLUMN_WIDTHS : undefined,
+        layout: digest ? 'digest' : undefined,
+        sectionTitle: digest ? 'Power Platform and Copilot Studio: last ' + MC_WEEKLY_DAYS + ' days' : undefined,
         rows: tableRows,
         format:   format || 'html',
       });

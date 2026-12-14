@@ -116,8 +116,85 @@
       + 'style="color:' + C.link + ';text-decoration:underline;">' + l + '</a>';
   }
 
+  // Link with the browser's default link styling (used by the digest layout).
+  function plainLink(href, label) {
+    if (!href) return '—';
+    return '<a href="' + escapeAttr(href) + '" target="_blank" rel="noopener noreferrer">'
+      + escapeHtml(label || href) + '</a>';
+  }
+
+  // Digest layout: a navy section bar in its own table, then a data table.
+  // Inline styles only so the markup survives an Outlook paste; the wrapper
+  // and the small <style> block only add narrow-screen scrolling for browsers.
+  const DIGEST_FONT = "'Segoe UI',Aptos,Calibri,Arial,sans-serif";
+
+  function digestCell(content, tag, width) {
+    const isTh = tag === 'th';
+    const style = 'text-align:left; line-height:1.45; border:1px solid rgb(209,213,219); '
+      + (isTh ? 'background-color:rgb(243,244,246); ' : '')
+      + 'padding:10px 12px; vertical-align:top; '
+      + 'color:' + (isTh ? 'rgb(17,24,39)' : 'rgb(31,41,55)')
+      + (width ? '; width:' + width + 'px' : '');
+    const inner = isTh
+      ? '<span style="font-weight:normal">' + escapeHtml(content) + '</span>'
+      : content;
+    return '<' + tag + ' style="' + style + '"><div style="text-align:left; line-height:1.45; font-family:'
+      + DIGEST_FONT + '; font-size:13px">' + inner + '</div></' + tag + '>';
+  }
+
+  function digestBodyCell(c) {
+    if (c && typeof c === 'object' && 'html' in c) return digestCell(String(c.html || '—'), 'td');
+    if (c && typeof c === 'object' && 'value' in c) return digestCell(escapeHtml(c.value || '—'), 'td');
+    return digestCell(escapeHtml(c || '—'), 'td');
+  }
+
+  function buildDigestHtml(spec) {
+    const title    = spec.title || 'Export';
+    const subtitle = spec.subtitle || '';
+    const columns  = spec.columns || [];
+    const widths   = spec.columnWidths || [];
+    const rows     = spec.rows || [];
+
+    const bar = '<table cellspacing="0" cellpadding="0" style="margin-top:22px; width:100%; box-sizing:border-box; '
+      + 'border-collapse:collapse; border-spacing:0px"><tbody><tr><td style="line-height:normal; '
+      + 'background-color:rgb(15,61,122); padding:10px 14px; color:rgb(255,255,255)">'
+      + '<div style="line-height:normal; font-family:' + DIGEST_FONT + '; font-size:16px">'
+      + '<span style="font-weight:600">' + escapeHtml(spec.sectionTitle || title) + '</span></div></td></tr></tbody></table>';
+
+    const head = '<thead><tr>' + columns.map((c, i) => digestCell(c, 'th', widths[i])).join('') + '</tr></thead>';
+    const body = '<tbody>' + rows.map(cells => '<tr>' + cells.map(digestBodyCell).join('') + '</tr>').join('') + '</tbody>';
+    const table = '<table cellspacing="0" cellpadding="0" style="border:1px solid rgb(209,213,219); width:100%; '
+      + 'box-sizing:border-box; border-collapse:collapse; border-spacing:0px">' + head + body + '</table>';
+
+    return '<!DOCTYPE html>\n'
+      + '<html lang="en">\n<head>\n'
+      + '  <meta charset="UTF-8">\n'
+      + '  <meta name="viewport" content="width=device-width, initial-scale=1.0">\n'
+      + '  <meta name="color-scheme" content="light only">\n'
+      + '  <meta name="supported-color-schemes" content="light">\n'
+      + '  <title>' + escapeHtml(title) + '</title>\n'
+      + '  <style>\n'
+      + '    body { margin:0; padding:24px; background:#ffffff; color:' + C.text + '; font-family:' + DIGEST_FONT + '; }\n'
+      + '    .oe-scroll { width:100%; overflow-x:auto; -webkit-overflow-scrolling:touch; }\n'
+      + '    @media screen and (max-width:640px) {\n'
+      + '      body { padding:12px; }\n'
+      + '      .oe-scroll table + table { min-width:1000px; }\n'
+      + '    }\n'
+      + '    @media print { .oe-scroll { overflow:visible; } tr { page-break-inside:avoid; } thead { display:table-header-group; } }\n'
+      + '  </style>\n'
+      + '</head>\n<body>\n'
+      + '<h2 style="font-size:18px; font-weight:600; margin:0 0 4px; color:' + C.text + '; font-family:' + DIGEST_FONT + '">'
+      + escapeHtml(title) + '</h2>\n'
+      + (subtitle ? '<p style="font-size:12px; color:' + C.muted + '; margin:0 0 14px; font-family:' + DIGEST_FONT + '">'
+        + escapeHtml(subtitle) + '</p>\n' : '')
+      + '<div class="oe-scroll">' + bar + table + '</div>\n'
+      + '</body>\n</html>\n';
+  }
+
   function buildHtml(spec) {
     spec = spec || {};
+    if (spec.layout === 'digest') return buildDigestHtml(spec);
+
     const title    = spec.title    || 'Export';
     const subtitle = spec.subtitle || '';
     const columns  = spec.columns  || [];
@@ -227,5 +304,5 @@
     return html;
   }
 
-  window.OutlookExport = { buildHtml, download, link, escapeHtml };
+  window.OutlookExport = { buildHtml, download, link, plainLink, escapeHtml };
 })();
