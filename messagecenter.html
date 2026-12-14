@@ -860,7 +860,17 @@
 
       const btn = document.getElementById('mc-export-btn');
       if (btn) { btn.disabled = true; btn.textContent = '…Exporting'; }
+      try {
+        buildAndDownloadExport(rows, format, opts);
+      } catch (err) {
+        console.error('[export] failed:', err);
+        alert('The export could not be created. Reload the page (Ctrl+F5) and try again.');
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = '⬇ Export'; }
+      }
+    }
 
+    function buildAndDownloadExport(rows, format, opts) {
       const fmtDate = v => {
         if (!v) return '—';
         const d = new Date(v);
@@ -914,8 +924,6 @@
         rows: tableRows,
         format:   format || 'html',
       });
-
-      if (btn) { btn.disabled = false; btn.textContent = '⬇ Export'; }
     }
 
     if (window.CPUtil) {
@@ -1067,8 +1075,8 @@
   </script>
 
   <script src="/static/product-icons.js" defer></script>
-  <script src="/static/outlook-export.js?v=20260929-saveas2" defer></script>
-  <script src="/static/export-formats.js?v=20260929-saveas2" defer></script>
+  <script src="/static/outlook-export.js?v=20261214-digest" defer></script>
+  <script src="/static/export-formats.js?v=20261214-digest" defer></script>
   <script src="/static/ai-insights.js" defer></script>
 </body>
 </html>

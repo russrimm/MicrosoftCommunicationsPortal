@@ -22,7 +22,7 @@ function slice(startMarker, endMarker) {
   return PAGE.slice(start, end);
 }
 
-function loadExporter() {
+function loadExporter(overrides) {
   const captured = [];
   const window = {
     CPUtil: { formatDateInput: () => '2026-01-01' },
@@ -37,6 +37,7 @@ function loadExporter() {
     getServiceName: (s) => String(s),
     getMessageDescription: (m) => m.description,
     messageExternalUrl: (id) => 'https://example.test/message/' + id,
+    ...(overrides || {}),
   };
   vm.createContext(context);
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'static', 'outlook-export.js'), 'utf8'), context);
@@ -130,4 +131,31 @@ test('the full Message Center export keeps its nine columns', () => {
   exportMessagesToHtml([MESSAGE], 'html', {});
   assert.equal(captured[0].columns.length, 9);
   assert.ok(!captured[0].layout);
+});
+
+test('a failing export resets the Export button and tells the user instead of hanging', () => {
+  const button = { disabled: false, textContent: '⬇ Export' };
+  const alerts = [];
+  const { exportMessagesToHtml, OutlookExport } = loadExporter({
+    document: { getElementById: (id) => (id === 'mc-export-btn' ? button : null) },
+    alert: (message) => alerts.push(message),
+  });
+  // Simulates a stale cached outlook-export.js that predates plainLink.
+  delete OutlookExport.plainLink;
+  exportMessagesToHtml([MESSAGE], 'html', { digest: true });
+  assert.equal(button.disabled, false);
+  assert.equal(button.textContent, '⬇ Export');
+  assert.equal(alerts.length, 1);
+});
+
+test('every page loads the export scripts with the same cache-busting version', () => {
+  const versions = new Set();
+  for (const file of fs.readdirSync(ROOT).filter(name => name.endsWith('.html'))) {
+    const html = fs.readFileSync(path.join(ROOT, file), 'utf8');
+    for (const match of html.matchAll(/\/static\/(?:outlook-export|export-formats)\.js(\?v=[^"']+)?/g)) {
+      assert.ok(match[1], `${file} loads ${match[0]} without a ?v= cache-busting tag`);
+      versions.add(match[1]);
+    }
+  }
+  assert.equal(versions.size, 1, `export scripts use different versions: ${[...versions].join(', ')}`);
 });
