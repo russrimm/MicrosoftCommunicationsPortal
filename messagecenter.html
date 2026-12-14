@@ -808,7 +808,7 @@
     const MC_WEEKLY_DAYS = 7;
     const MC_WEEKLY_SCOPE_RE = /power platform|power automate|power apps|power pages|dataverse|copilot studio/i;
     const MC_DIGEST_COLUMNS = ['Message ID', 'Product / Service', 'Title', 'Published', 'Summary'];
-    const MC_DIGEST_COLUMN_WIDTHS = ['9%', '14%', '24%', '13%', '40%'];
+    const MC_DIGEST_COLUMN_WIDTHS = [110, 170, 260, 110];
 
     // Ignores every on-page filter: scope is product plus last-modified date only.
     function getWeeklyPowerPlatformRows(now) {
@@ -877,7 +877,7 @@
         const severity = (msg.severity || 'normal');
         const messageId = msg.id ? String(msg.id) : '';
         const messageLink = messageId
-          ? window.OutlookExport.link(messageExternalUrl(messageId), messageId)
+          ? (digest ? window.OutlookExport.plainLink : window.OutlookExport.link)(messageExternalUrl(messageId), messageId)
           : '—';
         const summary = String(getMessageDescription(msg) || '')
           .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
@@ -909,7 +909,8 @@
         columns:  digest ? MC_DIGEST_COLUMNS : ['Message ID', 'Product / Service', 'Title', 'Category', 'Severity', 'Status',
                    'Published', 'Last Modified', 'Summary'],
         columnWidths: digest ? MC_DIGEST_COLUMN_WIDTHS : undefined,
-        responsive: digest,
+        layout: digest ? 'digest' : undefined,
+        sectionTitle: digest ? 'Power Platform and Copilot Studio: last ' + MC_WEEKLY_DAYS + ' days' : undefined,
         rows: tableRows,
         format:   format || 'html',
       });

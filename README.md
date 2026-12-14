@@ -798,7 +798,7 @@ configured data sources so you can confirm which pages are working.
   downloads one HTML file with every Power Apps, Power Automate, Power Pages,
   Dataverse, and Copilot Studio post updated in the last 7 days. The table has five
   columns (Message ID, Product / Service, Title, Published, Summary), fills the
-  screen width, and stacks into cards on phones. It ignores the
+  screen width, and scrolls sideways inside its wrapper on phones. It ignores the
   on-page filters and shows a live count. Bookmark `/messagecenter?export=weekly` to
   start the same download as soon as the page loads. Message IDs and Microsoft 365 admin center links to
   Message Center posts open the matching page on

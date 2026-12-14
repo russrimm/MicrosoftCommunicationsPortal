@@ -84,12 +84,11 @@
       nowrap ? 'white-space:nowrap' : 'word-break:break-word',
     ].join(';') + ';';
     const nowrapAttr = nowrap ? ' nowrap="nowrap"' : '';
-    const labelAttr  = opts.label ? ' data-label="' + escapeAttr(opts.label) + '"' : '';
     return '<td bgcolor="' + bg + '" align="' + align + '" valign="' + valign
-      + '"' + nowrapAttr + labelAttr + ' style="' + style + '">' + (inner || '—') + '</td>';
+      + '"' + nowrapAttr + ' style="' + style + '">' + (inner || '—') + '</td>';
   }
 
-  function headerCell(label, width) {
+  function headerCell(label) {
     const style = [
       'background-color:' + C.headerBg,
       'color:' + C.headerTxt,
@@ -103,8 +102,7 @@
       'mso-line-height-rule:exactly',
       'line-height:1.35',
       'white-space:nowrap',
-      width ? 'width:' + width : '',
-    ].filter(Boolean).join(';') + ';';
+    ].join(';') + ';';
     return '<th bgcolor="' + C.headerBg + '" align="left" valign="top" style="'
       + style + '">' + escapeHtml(label) + '</th>';
   }
@@ -118,31 +116,104 @@
       + 'style="color:' + C.link + ';text-decoration:underline;">' + l + '</a>';
   }
 
+  // Link with the browser's default link styling (used by the digest layout).
+  function plainLink(href, label) {
+    if (!href) return '—';
+    return '<a href="' + escapeAttr(href) + '" target="_blank" rel="noopener noreferrer">'
+      + escapeHtml(label || href) + '</a>';
+  }
+
+  // Digest layout: a navy section bar in its own table, then a data table.
+  // Inline styles only so the markup survives an Outlook paste; the wrapper
+  // and the small <style> block only add narrow-screen scrolling for browsers.
+  const DIGEST_FONT = "'Segoe UI',Aptos,Calibri,Arial,sans-serif";
+
+  function digestCell(content, tag, width) {
+    const isTh = tag === 'th';
+    const style = 'text-align:left; line-height:1.45; border:1px solid rgb(209,213,219); '
+      + (isTh ? 'background-color:rgb(243,244,246); ' : '')
+      + 'padding:10px 12px; vertical-align:top; '
+      + 'color:' + (isTh ? 'rgb(17,24,39)' : 'rgb(31,41,55)')
+      + (width ? '; width:' + width + 'px' : '');
+    const inner = isTh
+      ? '<span style="font-weight:normal">' + escapeHtml(content) + '</span>'
+      : content;
+    return '<' + tag + ' style="' + style + '"><div style="text-align:left; line-height:1.45; font-family:'
+      + DIGEST_FONT + '; font-size:13px">' + inner + '</div></' + tag + '>';
+  }
+
+  function digestBodyCell(c) {
+    if (c && typeof c === 'object' && 'html' in c) return digestCell(String(c.html || '—'), 'td');
+    if (c && typeof c === 'object' && 'value' in c) return digestCell(escapeHtml(c.value || '—'), 'td');
+    return digestCell(escapeHtml(c || '—'), 'td');
+  }
+
+  function buildDigestHtml(spec) {
+    const title    = spec.title || 'Export';
+    const subtitle = spec.subtitle || '';
+    const columns  = spec.columns || [];
+    const widths   = spec.columnWidths || [];
+    const rows     = spec.rows || [];
+
+    const bar = '<table cellspacing="0" cellpadding="0" style="margin-top:22px; width:100%; box-sizing:border-box; '
+      + 'border-collapse:collapse; border-spacing:0px"><tbody><tr><td style="line-height:normal; '
+      + 'background-color:rgb(15,61,122); padding:10px 14px; color:rgb(255,255,255)">'
+      + '<div style="line-height:normal; font-family:' + DIGEST_FONT + '; font-size:16px">'
+      + '<span style="font-weight:600">' + escapeHtml(spec.sectionTitle || title) + '</span></div></td></tr></tbody></table>';
+
+    const head = '<thead><tr>' + columns.map((c, i) => digestCell(c, 'th', widths[i])).join('') + '</tr></thead>';
+    const body = '<tbody>' + rows.map(cells => '<tr>' + cells.map(digestBodyCell).join('') + '</tr>').join('') + '</tbody>';
+    const table = '<table cellspacing="0" cellpadding="0" style="border:1px solid rgb(209,213,219); width:100%; '
+      + 'box-sizing:border-box; border-collapse:collapse; border-spacing:0px">' + head + body + '</table>';
+
+    return '<!DOCTYPE html>\n'
+      + '<html lang="en">\n<head>\n'
+      + '  <meta charset="UTF-8">\n'
+      + '  <meta name="viewport" content="width=device-width, initial-scale=1.0">\n'
+      + '  <meta name="color-scheme" content="light only">\n'
+      + '  <meta name="supported-color-schemes" content="light">\n'
+      + '  <title>' + escapeHtml(title) + '</title>\n'
+      + '  <style>\n'
+      + '    body { margin:0; padding:24px; background:#ffffff; color:' + C.text + '; font-family:' + DIGEST_FONT + '; }\n'
+      + '    .oe-scroll { width:100%; overflow-x:auto; -webkit-overflow-scrolling:touch; }\n'
+      + '    @media screen and (max-width:640px) {\n'
+      + '      body { padding:12px; }\n'
+      + '      .oe-scroll table + table { min-width:1000px; }\n'
+      + '    }\n'
+      + '    @media print { .oe-scroll { overflow:visible; } tr { page-break-inside:avoid; } thead { display:table-header-group; } }\n'
+      + '  </style>\n'
+      + '</head>\n<body>\n'
+      + '<h2 style="font-size:18px; font-weight:600; margin:0 0 4px; color:' + C.text + '; font-family:' + DIGEST_FONT + '">'
+      + escapeHtml(title) + '</h2>\n'
+      + (subtitle ? '<p style="font-size:12px; color:' + C.muted + '; margin:0 0 14px; font-family:' + DIGEST_FONT + '">'
+        + escapeHtml(subtitle) + '</p>\n' : '')
+      + '<div class="oe-scroll">' + bar + table + '</div>\n'
+      + '</body>\n</html>\n';
+  }
+
   function buildHtml(spec) {
     spec = spec || {};
+    if (spec.layout === 'digest') return buildDigestHtml(spec);
+
     const title    = spec.title    || 'Export';
     const subtitle = spec.subtitle || '';
     const columns  = spec.columns  || [];
     const rows     = spec.rows     || [];
 
-    const widths     = Array.isArray(spec.columnWidths) ? spec.columnWidths : [];
-    const responsive = !!spec.responsive;
-
-    const thead = '<tr>' + columns.map((c, i) => headerCell(c, widths[i])).join('') + '</tr>';
+    const thead = '<tr>' + columns.map(headerCell).join('') + '</tr>';
 
     const tbody = rows.map((cells, i) => {
       const even = i % 2 === 1;
-      const cellsHtml = cells.map((c, ci) => {
-        const label = responsive ? columns[ci] : '';
+      const cellsHtml = cells.map(c => {
         // Accept either a plain string (escape it) or { html, align, valign, nowrap }
         // where `html` is pre-escaped trusted markup (e.g. an <a> link).
         if (c && typeof c === 'object' && 'html' in c) {
-          return cell(c.html, { even, escape: false, align: c.align, valign: c.valign, nowrap: c.nowrap, label });
+          return cell(c.html, { even, escape: false, align: c.align, valign: c.valign, nowrap: c.nowrap });
         }
         if (c && typeof c === 'object' && 'value' in c) {
-          return cell(c.value, { even, align: c.align, valign: c.valign, nowrap: c.nowrap, label });
+          return cell(c.value, { even, align: c.align, valign: c.valign, nowrap: c.nowrap });
         }
-        return cell(c, { even, label });
+        return cell(c, { even });
       }).join('');
       return '<tr>' + cellsHtml + '</tr>';
     }).join('\n');
@@ -176,28 +247,6 @@
     const pStyle  = 'font-size:12px;color:' + C.muted + ';margin:0 0 14px;'
       + "font-family:'Segoe UI',Calibri,Arial,sans-serif;";
 
-    const responsiveCss = responsive
-      ? '  <style>\n'
-        + '    /* Responsive digest: scroll wrapper for mid widths, stacked cards on phones. Outlook ignores this. */\n'
-        + '    .oe-scroll { width:100%; overflow-x:auto; -webkit-overflow-scrolling:touch; }\n'
-        + '    .oe-data { table-layout:auto; }\n'
-        + '    .oe-data td, .oe-data th { overflow-wrap:anywhere; }\n'
-        + '    @media screen and (max-width:640px) {\n'
-        + '      body { padding:12px !important; }\n'
-        + '      .oe-data, .oe-data tbody, .oe-data tr, .oe-data td { display:block !important; width:auto !important; }\n'
-        + '      .oe-data thead { position:absolute; left:-9999px; top:auto; width:1px; height:1px; overflow:hidden; }\n'
-        + '      .oe-data tr { margin:0 0 12px; border:1px solid ' + C.border + '; border-radius:6px; overflow:hidden; }\n'
-        + '      .oe-data td { border:0 !important; border-bottom:1px solid ' + C.cellBd + ' !important; white-space:normal !important; }\n'
-        + '      .oe-data td::before { content:attr(data-label); display:block; font-size:11px; font-weight:600;\n'
-        + '        text-transform:uppercase; letter-spacing:.03em; color:' + C.muted + '; margin:0 0 2px; }\n'
-        + '    }\n'
-        + '    @media print { .oe-scroll { overflow:visible; } .oe-data tr { page-break-inside:avoid; } }\n'
-        + '  </style>\n'
-      : '';
-    const tableClass = responsive ? ' class="oe-data"' : '';
-    const wrapOpen   = responsive ? '<div class="oe-scroll">' : '';
-    const wrapClose  = responsive ? '</div>' : '';
-
     return '<!DOCTYPE html>\n'
       + '<html lang="en">\n'
       + '<head>\n'
@@ -216,7 +265,6 @@
       + '    /* Standalone browser fallback only — Outlook strips this. */\n'
       + '    body { background:' + C.bg + '; color:' + C.text + "; font-family:'Segoe UI',Calibri,Arial,sans-serif; }\n"
       + '  </style>\n'
-      + responsiveCss
       + '</head>\n'
       + '<body bgcolor="' + C.bg + '" style="' + bodyStyle + '">\n'
       + '  <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" '
@@ -224,11 +272,11 @@
       + '    <tr><td bgcolor="' + C.bg + '" style="background-color:' + C.bg + ';padding:0;">\n'
       + '      <h2 style="' + h2Style + '">' + escapeHtml(title) + '</h2>\n'
       + (subtitle ? '      <p style="' + pStyle + '">' + escapeHtml(subtitle) + '</p>\n' : '')
-      + '      ' + wrapOpen + '<table' + tableClass + ' role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" '
+      + '      <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" '
       + 'bgcolor="' + C.bg + '" style="' + tableStyle + '">\n'
       + '        <thead>' + thead + '</thead>\n'
       + '        <tbody>\n' + tbody + '\n        </tbody>\n'
-      + '      </table>' + wrapClose + '\n'
+      + '      </table>\n'
       + '    </td></tr>\n'
       + '  </table>\n'
       + '</body>\n'
@@ -256,5 +304,5 @@
     return html;
   }
 
-  window.OutlookExport = { buildHtml, download, link, escapeHtml };
+  window.OutlookExport = { buildHtml, download, link, plainLink, escapeHtml };
 })();
